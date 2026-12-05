@@ -158,7 +158,7 @@ a box of itself, `enum List = Nil | Cons { head: Int32, tail: &List }`; one
 that holds itself directly has no size, which is an error.
 
 There is no garbage collector, and nothing to free by hand. Every box, and
-every array a span or a `Vec` refers to, counts its owners, and the compiler
+every array a span refers to, counts its owners, and the compiler
 writes every change to that count. A value that holds one is used once: passing
 it to a call, storing it in a new value, binding it with `let`, matching on it,
 capturing it in a closure or returning it hands it on, and the variable is given
@@ -174,14 +174,14 @@ let grown = Main.insert(*tree, 5) in ...    ## both are kept
 ```
 
 Reading gives nothing up: an operator, `fmt`, a length, and a field or an
-element that holds no block. A value with no box, span, `Vec`, text or closure
+element that holds no block. A value with no box, span, text or closure
 inside is copied freely and costs nothing. A value of a type parameter is used
 once like one that holds a block, whatever the parameter stands for.
 
 Nothing is mutated, so boxes cannot form a cycle, and a block is freed as soon
 as its last owner goes. A box with one owner that is taken apart by a `match`
 is rebuilt in the same block by the next `&` of its size, and `set` writes into
-a `Vec` or a span's array where it is when nothing else refers to it. So
+a span's array where it is when nothing else refers to it. So
 `Main.insert(tree, 5)` changes the tree in place, and `Main.insert(*tree, 5)`
 copies the path to the new key and shares the rest.
 
@@ -296,11 +296,9 @@ the one builtin way to make such an array; the rest is written with it, as a
 join of two spans is: `Span<Int32>.make(a.len() + b.len(), |i| if i < a.len()
 then a[i] else b[i - a.len()])`.
 
-`Vec<Int32>` is an array on the heap whose length is known as the program
-runs, held as one pointer. `Vec<Int32>.make(count, |i| 0)` makes one; `v[i]`,
-`v.len()` and `v.set(i, x)` read and replace its values, and `v.span()` is a
-span over all of it, in the same block. A loop that hands a `Vec` to itself
-and sets one value each time writes into one block throughout.
+`s.set(i, x)` is `s` with one value replaced. A loop that hands a span to
+itself and sets one value each time writes into one array throughout, and
+`*s.set(i, x)` leaves `s` as it was.
 
 `Text` wraps a span of its UTF-8 bytes, `Span<UInt8>`, which `text.utf8()`
 returns without copying. `Text.try_from_utf8(bytes)` goes the other way, and copies

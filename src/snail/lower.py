@@ -369,9 +369,6 @@ class Program:
         if box:
             release = self.release_box_function(box.element)
             return lir.Call(release, (owned.place,), lir.Empty())
-        if isinstance(erased, t.VecType):
-            release = self.release_array_function(erased.element)
-            return lir.Call(release, (owned.place,), lir.Empty())
         return self.release_at(owned.type, owned.place)
 
     def free_kept_block(self, kept: Reusable) -> lir.Expr:
@@ -401,25 +398,21 @@ class Program:
         span: lir.Expr,
         index: lir.Expr,
         value: lir.Expr,
-        mine: bool,
+        home: lir.Expr | None,
         site: str,
     ) -> lir.Expr:
-        """`s.set(index, value)`: s with one element replaced. When the call
-        owns the span and the span is the one owner of its boxed array, the
-        element is replaced where it is; otherwise the elements are copied
-        into a new boxed array first. `mine` says the call owns the span."""
+        """`s.set(index, value)`: s with one element replaced. `home` is where
+        the span is when the call owns it, and the answer is then the same
+        span there: its element is replaced where it is when the span is the
+        one owner of its boxed array, and it is given a copy of the array
+        first otherwise. A span the call does not own is left as it is, and
+        the answer is a new span over a copy."""
         element = type_.element
         held = lir.Local(site, self.pointer)
         at = lir.Local(site + ".index", self.pointer)
         new = lir.Local(site + ".value", self.ir_type(element))
-        unique = lir.Local(site + ".unique", I32)
         target = lir.Local(site + ".box", self.pointer)
         start = lir.Local(site + ".start", self.pointer)
-        box, offset = self.read_word(held, 0), self.read_word(held, 1)
-        count = self.read_word(held, 2)
-        alone = (
-            self.compare("eq", self.read_word(box, 0), 1) if mine else lir.Const(I32, 0)
-        )
         first = self.offset_address(target, self.boxed_array_header(element))
         past = self.arithmetic(
             "mul", self.arithmetic("add", start, at), self.context.stride(element)
@@ -429,88 +422,61 @@ class Program:
             self.release_at(element, where),
             self.store_value(element, where, 0, new),
         )
-        writes, slot = self.new_span(slots, type_, target, start, count)
-        body = let_each(
-            (
-                (unique, alone),
-                (
-                    target,
-                    lir.If(unique, box, self.span_copy(element, held, mine, site)),
-                ),
-                (start, lir.If(unique, offset, lir.Const(self.pointer, 0))),
-            ),
-            effects_then_value((*replaced, *writes), slot),
-        )
-        outside = self.compare("ge_u", at, count)
-        checked = lir.If(outside, lir.Unreachable(self.pointer), body)
-        return let_each(((held, span), (at, index), (new, value)), checked)
+        outside = self.compare("ge_u", at, self.read_word(held, 2))
+        operands = ((held, span), (at, index), (new, value))
+        if home is None:
+            copied = self.span_copy(element, held, False, site)
+            zero = lir.Const(self.pointer, 0)
+            writes, slot = self.new_span(
+                slots, type_, target, start, self.read_word(held, 2)
+            )
+            body = let_each(
+                ((target, copied), (start, zero)),
+                effects_then_value((*replaced, *writes), slot),
+            )
+            checked = lir.If(outside, lir.Unreachable(self.pointer), body)
+            return let_each(operands, checked)
+        self.own_place(slots, type_, home)
+        changed = self.span_made_alone(element, held, target, start, site)
+        done = let_each(changed, effects_in_turn(replaced))
+        checked = lir.If(outside, lir.Unreachable(lir.Empty()), done)
+        return lir.Seq(let_each(operands, checked), home)
 
-    def vec_set(
+    def span_made_alone(
         self,
-        slots: Slots,
-        type_: t.VecType,
-        vec: lir.Expr,
-        index: lir.Expr,
-        value: lir.Expr,
-        mine: bool,
+        element: t.Type,
+        held: lir.Local,
+        target: lir.Local,
+        start: lir.Local,
         site: str,
-    ) -> lir.Expr:
-        """`v.set(index, value)`: v with one element replaced. When the call
-        owns the Vec and nothing else refers to its block, the element is
-        replaced where it is; otherwise the elements are copied into a new
-        block first. `mine` says the call owns the Vec."""
-        element = type_.element
-        held, at = (
-            lir.Local(site, self.pointer),
-            lir.Local(site + ".index", self.pointer),
+    ) -> tuple[tuple[lir.Local, lir.Expr], ...]:
+        """Bind a span's boxed array and its offset into it, once the span
+        is the array's one owner: as they are when it already is, and
+        otherwise a copy of the array, which the span is rewritten to hold."""
+        unique = lir.Local(site + ".unique", I32)
+        alone = self.compare("eq", self.read_word(self.read_word(held, 0), 0), 1)
+        copied = lir.Local(site + ".copied", self.pointer)
+        rewritten = effects_then_value(
+            (self.write_word(held, 0, copied), self.write_word(held, 1, 0)), copied
         )
-        new = lir.Local(site + ".value", self.ir_type(element))
-        target = slots.local(self.pointer)
-        count = self.read_word(held, 1)
-        alone = self.compare("eq", self.read_word(held, 0), 1)
-        copied = self.boxed_array_copy(
-            element, held, lir.Const(self.pointer, 0), count, mine, site
+        copy = lir.Let(
+            copied.name, self.span_copy(element, held, True, site), rewritten
         )
-        where = self.vec_element_address(element, target, at)
-        replaced = (
-            self.release_at(element, where),
-            self.store_value(element, where, 0, new),
+        zero = lir.Const(self.pointer, 0)
+        return (
+            (unique, alone),
+            (target, lir.If(unique, self.read_word(held, 0), copy)),
+            (start, lir.If(unique, self.read_word(held, 1), zero)),
         )
-        self.own_place(slots, type_, target)
-        kept = lir.If(alone, held, copied) if mine else copied
-        body = lir.Let(target.name, kept, effects_then_value(replaced, target))
-        outside = self.compare("ge_u", at, count)
-        checked = lir.If(outside, lir.Unreachable(self.pointer), body)
-        return let_each(((held, vec), (at, index), (new, value)), checked)
-
-    def vec_element_address(
-        self, element: t.Type, vec: lir.Expr, index: lir.Expr
-    ) -> lir.Expr:
-        first = self.offset_address(vec, self.boxed_array_header(element))
-        past = self.arithmetic("mul", index, self.context.stride(element))
-        return self.arithmetic("add", first, past)
 
     def span_copy(
         self, element: t.Type, held: lir.Local, mine: bool, site: str
     ) -> lir.Expr:
-        """A new boxed array with a span's elements."""
+        """A new boxed array with a span's elements, each with one more owner.
+        A call that owns the span gives up its owner of the old array."""
+        fresh = lir.Local(site + ".fresh", self.pointer)
         box, offset = self.read_word(held, 0), self.read_word(held, 1)
         count = self.read_word(held, 2)
-        return self.boxed_array_copy(element, box, offset, count, mine, site)
-
-    def boxed_array_copy(
-        self,
-        element: t.Type,
-        box: lir.Expr,
-        offset: lir.Expr,
-        count: lir.Expr,
-        mine: bool,
-        site: str,
-    ) -> lir.Expr:
-        """A new boxed array with `count` of another's elements from an
-        offset on, each with one more owner. A call that owns the old array
-        gives up its owner of it."""
-        fresh = lir.Local(site + ".fresh", self.pointer)
         header, stride = self.boxed_array_header(element), self.context.stride(element)
         source = self.arithmetic(
             "add",
@@ -538,7 +504,7 @@ class Program:
         if self.context.nullable_box(type_) is not None:
             kept = lir.Call("@retain", (value,), lir.Empty())
             return lir.If(self.compare("ne", value, 0), kept, lir.Nothing())
-        if isinstance(t.erase(type_), t.BoxType | t.VecType):
+        if isinstance(t.erase(type_), t.BoxType):
             return lir.Call("@retain", (value,), lir.Empty())
         return self.retain_at(type_, value)
 
@@ -560,7 +526,7 @@ class Program:
 
     def type_holds_block(self, type_: t.Type) -> bool:
         match type_:
-            case t.BoxType() | t.SpanType() | t.VecType() | t.FnType():
+            case t.BoxType() | t.SpanType() | t.FnType():
                 return True
             case t.PrimitiveType(name=name):
                 return name == "Text"
@@ -595,7 +561,7 @@ class Program:
                 assert nullable is not None
                 release = self.release_box_function(nullable[0].element)
                 return release, self.read_word(address, 0)
-            case t.SpanType(element=element) | t.VecType(element=element):
+            case t.SpanType(element=element):
                 return self.release_array_function(element), self.read_word(address, 0)
             case t.PrimitiveType(name="Text"):
                 return self.release_array_function(t.UINT8), self.read_word(address, 0)
@@ -813,20 +779,14 @@ class Program:
                 return self.concat(slots, receiver, arguments[0], site)
             case "len", t.ArrayType() as array:
                 return lir.Seq(receiver, lir.Const(self.pointer, array.count))
-            case "len", t.VecType():
-                return self.read_word(receiver, 1)
             case "len", _:
                 return self.read_word(receiver, 2)
             case "span", t.ArrayType() as array:
                 return self.span_of_array(slots, receiver, array, site)
             case "span", t.BoxType(element=t.ArrayType() as array):
                 return self.span_of_boxed_array(slots, receiver, array)
-            case "span", t.VecType(element=element):
-                return self.span_of_vec(slots, receiver, element)
             case "make", t.SpanType(element=element):
                 return self.make_span(slots, element, arguments[0], arguments[1], site)
-            case "make", t.VecType() as vec:
-                return self.make_vec(slots, vec, arguments[0], arguments[1], site)
             case "subspan", _:
                 return self.subspan(slots, method.receiver, receiver, arguments, site)
             case "cast", _:
@@ -991,7 +951,7 @@ class Program:
         match erased:
             case t.PrimitiveType(name="Text" | "Unit"):
                 return None
-            case t.PrimitiveType(name="USize") | t.BoxType() | t.VecType():
+            case t.PrimitiveType(name="USize") | t.BoxType():
                 return self.pointer
             case t.PrimitiveType(name=name):
                 return lir.Scalar(builtins.VALTYPES[name])
@@ -1036,7 +996,7 @@ class Program:
 
     def memory_width(self, type_: t.Type) -> tuple[lir.Width, bool]:
         erased = t.erase(type_)
-        pointer = isinstance(erased, t.BoxType | t.VecType) or erased == t.USIZE
+        pointer = isinstance(erased, t.BoxType) or erased == t.USIZE
         if pointer or self.context.nullable_box(erased) is not None:
             return (64 if self.word == 8 else 32), False
         assert isinstance(erased, t.PrimitiveType)
@@ -1197,37 +1157,6 @@ class Program:
         length = lir.Local(site + ".count", self.pointer)
         closure = lir.Local(site + ".each", self.pointer)
         box = lir.Local(site + ".box", self.pointer)
-        writes, slot = self.new_span(slots, t.SpanType(element), box, 0, length)
-        effects = (*self.boxed_array_filled(element, box, length, closure), *writes)
-        made = self.allocate_boxed_array(element, length)
-        body = lir.Let(box.name, made, effects_then_value(effects, slot))
-        return lir.Let(length.name, count, lir.Let(closure.name, each, body))
-
-    def make_vec(
-        self,
-        slots: Slots,
-        type_: t.VecType,
-        count: lir.Expr,
-        each: lir.Expr,
-        site: str,
-    ) -> lir.Expr:
-        """`Vec<T>.make(count, each)`: a new boxed array of `count` values,
-        the one at each index what a closure answers for it."""
-        element = type_.element
-        length = lir.Local(site + ".count", self.pointer)
-        closure = lir.Local(site + ".each", self.pointer)
-        box = slots.local(self.pointer)
-        self.own_place(slots, type_, box)
-        effects = self.boxed_array_filled(element, box, length, closure)
-        made = self.allocate_boxed_array(element, length)
-        body = lir.Let(box.name, made, effects_then_value(effects, box))
-        return lir.Let(length.name, count, lir.Let(closure.name, each, body))
-
-    def boxed_array_filled(
-        self, element: t.Type, box: lir.Local, length: lir.Local, closure: lir.Local
-    ) -> tuple[lir.Expr, ...]:
-        """What fills a new boxed array: its count and length, then the value
-        a closure answers for each index."""
         operands = (
             self.offset_address(box, self.boxed_array_header(element)),
             lir.Const(self.pointer, 0),
@@ -1236,7 +1165,11 @@ class Program:
             self.read_word(closure, 1),
         )
         filled = lir.Call(self.make_each_function(element), operands, lir.Empty())
-        return (*self.new_boxed_array(box, length), filled)
+        writes, slot = self.new_span(slots, t.SpanType(element), box, 0, length)
+        effects = (*self.new_boxed_array(box, length), filled, *writes)
+        made = self.allocate_boxed_array(element, length)
+        body = lir.Let(box.name, made, effects_then_value(effects, slot))
+        return lir.Let(length.name, count, lir.Let(closure.name, each, body))
 
     def allocate_boxed_array(self, element: t.Type, length: lir.Expr) -> lir.Expr:
         """A length whose bytes no memory could hold traps before any are
@@ -1289,14 +1222,6 @@ class Program:
         writes, slot = self.new_span(slots, span, held, 0, type_.count)
         kept = lir.Call("@retain", (held,), lir.Empty())
         return lir.Let(held.name, box, effects_then_value((kept, *writes), slot))
-
-    def span_of_vec(self, slots: Slots, vec: lir.Expr, element: t.Type) -> lir.Expr:
-        """A span over all of a Vec: one more owner of the same block."""
-        held = slots.local(self.pointer)
-        count = self.read_word(held, 1)
-        writes, slot = self.new_span(slots, t.SpanType(element), held, 0, count)
-        kept = lir.Call("@retain", (held,), lir.Empty())
-        return lir.Let(held.name, vec, effects_then_value((kept, *writes), slot))
 
     def subspan(
         self,
@@ -1589,13 +1514,9 @@ class Copy:
     name: str
 
 
-def is_view(method: Builtin) -> bool:
-    """Whether a builtin answers a view of what its receiver holds, as
-    reading a field does: `x.utf8().len()` only reads `x`. A span of an
-    array in the frame is a new block, and no view."""
-    if method.name == "span":
-        return isinstance(method.receiver, t.VecType | t.BoxType)
-    return method.name in ("utf8", "subspan")
+# The builtins that answer a view of what their receiver holds, as reading a
+# field does: `x.utf8().len()` only reads `x`.
+VIEWS = ("utf8", "subspan")
 
 
 def place_root(node: ast.Expr) -> ast.LidExpr | None:
@@ -2357,7 +2278,7 @@ class Body:
             if not lowerer.program.holds_counted_block(callee.result):
                 self.read(receiver, *arguments)
             made = lowerer.visit_builtin_call(node, callee, receiver, arguments)
-            viewed = receiver if is_view(callee) else None
+            viewed = receiver if callee.name in VIEWS else None
             return replace(made, again=viewed.again if viewed else None)
         signature = typer.method_signature(callee, node, expected, self.scope)
         arguments, signature = self.arguments_in_turn(signature, node.arguments)
@@ -2737,22 +2658,15 @@ class Lowerer:
         receiver: Typed,
         arguments: tuple[Typed, ...],
     ) -> Typed:
+        assert isinstance(method.receiver, t.SpanType)
         site = binding_site("set", node.loc)
-        mine = self.claim_pending(receiver)
+        home = receiver.owned.place if receiver.owned else None
+        home = home if self.claim_pending(receiver) else None
         value = self.owned_value(arguments[1])
         mark = self.pending_mark()
-        slots, index = self.slots, arguments[0].ir
-        match method.receiver:
-            case t.SpanType() as span:
-                made = self.program.span_set(
-                    slots, span, receiver.ir, index, value, mine, site
-                )
-            case t.VecType() as vec:
-                made = self.program.vec_set(
-                    slots, vec, receiver.ir, index, value, mine, site
-                )
-            case _:
-                raise AssertionError(method.receiver)
+        made = self.program.span_set(
+            self.slots, method.receiver, receiver.ir, arguments[0].ir, value, home, site
+        )
         return Typed(made, method.result, self.slots.pending[mark])
 
     def new_box_counts(self, box: lir.Local, held: t.Type) -> tuple[lir.Expr, ...]:
@@ -3096,10 +3010,7 @@ class Lowerer:
         self, type_: t.Type, held: lir.Local, at: lir.Local
     ) -> tuple[lir.Expr, lir.Expr]:
         program = self.program
-        assert isinstance(type_, t.ArrayType | t.SpanType | t.VecType)
-        if isinstance(type_, t.VecType):
-            where = program.vec_element_address(type_.element, held, at)
-            return program.read_word(held, 1), where
+        assert isinstance(type_, t.ArrayType | t.SpanType)
         stride = self.context.stride(type_.element)
         if isinstance(type_, t.ArrayType):
             past = program.arithmetic("mul", at, stride)
@@ -3410,6 +3321,8 @@ class Lowerer:
         parameters, for the same room in the callee's frame as it has in this
         one: a tail call leaves it where it is."""
         at = argument.ir
+        while isinstance(at, lir.Seq):
+            at = at.then
         if not isinstance(at, lir.Local):
             return False
         return self.slots.given.get(at.name) == (offset, t.erase(argument.type))

@@ -372,7 +372,7 @@ class Typer:
         self, node: ast.IndexExpr, receiver: t.Type, index: t.Type
     ) -> t.Type:
         expect_type(t.USIZE, index, node.index.loc)
-        if not isinstance(receiver, t.ArrayType | t.SpanType | t.VecType):
+        if not isinstance(receiver, t.ArrayType | t.SpanType):
             raise TypeCheckError(
                 node.loc, "not-an-array", f"{t.describe(receiver)} is not an array"
             )

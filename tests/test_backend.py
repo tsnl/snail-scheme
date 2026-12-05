@@ -848,51 +848,43 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(raised.exception.id, "given-up")
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
-    def test_a_vec_is_set_where_it_is_unless_it_is_shared(self) -> None:
-        # A Vec is one pointer to a counted block. `set` writes where the
-        # value is when nothing else refers to the block, and into a copy of
-        # it otherwise, so a Vec kept with `*` is as it was. Each case ends
-        # with no block left allocated.
+    def test_a_span_is_set_where_it_is_unless_it_is_shared(self) -> None:
+        # `set` writes into a span's array when the call owns the span and
+        # nothing else refers to the array, and the answer is the span where
+        # it was: a loop that sets one value each time copies nothing. A span
+        # kept with `*` is as it was. Each case ends with no block left
+        # allocated.
         declarations = textwrap.dedent("""\
             struct V
 
             impl V =
-                def texts(n: USize) -> Vec<Text> = Vec<Text>.make(n, |i| fmt("s{}", i))
-                def join(xs: Span<Text>, i: USize, acc: Text) -> Text =
-                    if i == xs.len() then acc else V.join(xs, i + 1, acc.concat(*xs[i]))
-                def all(v: Vec<Text>) -> Text = V.join(v.span(), 0, "")
-                def bump(n: Int32, v: Vec<Int32>) -> Vec<Int32> =
+                def texts(n: USize) -> Span<Text> = Span<Text>.make(n, |i| fmt("s{}", i))
+                def all(xs: Span<Text>, i: USize, acc: Text) -> Text =
+                    if i == xs.len() then acc else V.all(xs, i + 1, acc.concat(*xs[i]))
+                def bump(n: Int32, v: Span<Int32>) -> Span<Int32> =
                     if n == 0 then v else V.bump(n - 1, v.set(0, v[0] + 1))
-                def rest(v: Vec<Text>, i: USize, acc: Text) -> Text =
-                    if i == v.len() then acc else V.rest(v, i + 1, acc.concat(*v[i]))
+                def marked(n: USize, v: Span<Text>) -> Span<Text> =
+                    if n == 0 then v else V.marked(n - 1, v.set(n - 1, *v[n - 1].concat("!")))
             """)
         cases = {
-            "Vec<Int32>.make(3, |i| Int32(i) * 2)[2]": "4",
-            "Vec<Int32>.make(3, |i| Int32(i)).len()": "3",
-            "(let v = Vec<Int32>.make(3, |i| Int32(i)) in let w = *v.set(0, 9) in v[0] + w[0] + w[2])": "11",
-            "V.bump(100000, Vec<Int32>.make(1, |i| 0))[0]": "100000",
-            "V.all(V.texts(3))": "s0s1s2",
-            'V.all(V.texts(3).set(1, "new"))': "s0news2",
+            "V.bump(100000, Span<Int32>.make(1, |i| 0))[0]": "100000",
+            "(let v = Span<Int32>.make(3, |i| Int32(i)) in let w = *v.set(0, 9) in v[0] + w[0] + w[2])": "11",
+            'V.all(V.texts(3).set(1, "new"), 0, "")': "s0news2",
             # The new value is worked out before the old one is let go of.
-            '(let v = V.texts(2) in V.all(v.set(0, *v[0].concat("!"))))': "s0!s1",
-            '(let v = V.texts(2) in let w = *v.set(0, "new") in fmt("{}{}{}", V.all(v), w[0], w[1]))': "s0s1news1",
-            # A span of a Vec is a view of it, and reading its length reads the Vec.
-            "(let v = V.texts(2) in v.span().len() + V.all(v).utf8().len())": "6",
-            '(let v = V.texts(2) in V.join(*v.span(), 0, "").concat(V.all(v)))': "s0s1s0s1",
+            'V.all(V.marked(2, V.texts(2)), 0, "")': "s0!s1!",
+            '(let v = V.texts(2) in let w = *v.set(0, "new") in fmt("{}{}{}", V.all(v, 0, ""), w[0], w[1]))': "s0s1news1",
+            # A part of a span is set in the array the whole span refers to.
+            'V.all(V.texts(4).subspan(1, 2).set(0, "new"), 0, "")': "news2",
+            '(let v = V.texts(3) in V.all(*v.subspan(1, 2).set(0, "new"), 0, "").concat(V.all(v, 0, "")))': "news2s0s1s2",
             # A closure that passes what it captures on as its last call.
-            '(let v = V.texts(3) in (|i: USize| V.rest(v, i, ""))(1))': "s1s2",
-            '(let v = V.texts(3) in let f = |i: USize| V.rest(v, i, "") in *f(0).concat(f(2)))': "s0s1s2s2",
+            '(let v = V.texts(3) in (|i: USize| V.all(v, i, ""))(1))': "s1s2",
+            '(let v = V.texts(3) in let f = |i: USize| V.all(*v, i, "") in *f(0).concat(f(2)))': "s0s1s2s2",
         }
         for case, answer in cases.items():
             program = main_program(f"show({case})", declarations)
-            with self.subTest(case=case):
-                self.assertEqual(run(program), f"{answer}\n")
-        program = main_program(
-            "let v = V.texts(2) in show(V.all(v.set(0, v[0])))", declarations
-        )
-        with self.assertRaises(UserError) as raised:
-            compile_text(program)
-        self.assertEqual(raised.exception.id, "given-up")
+            for arch in ARCHES:
+                with self.subTest(case=case, arch=arch):
+                    self.assertEqual(run(program, arch), f"{answer}\n")
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_a_copied_tree_shares_what_an_insert_leaves(self) -> None:
