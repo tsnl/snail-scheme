@@ -97,7 +97,7 @@ class BackendTests(unittest.TestCase):
                 extern def write(self, text: Text) from "snail_runtime__print_utf8"
             struct G
             impl G =
-                def twice<S: Sink>(sink: S, text: Text) = sink.line(text); sink.line(text)
+                def twice<S: Sink>(sink: S, text: Text) = *sink.line(*text); sink.line(text)
             """)
         text = main_program('G.twice(Null {}, "to a trait")', declarations)
         self.assertEqual(run(text), "to a trait\nto a trait\n")
@@ -522,7 +522,7 @@ class BackendTests(unittest.TestCase):
             struct Main
             impl Main =
                 def apply(f: Fn(Int32) -> Int32, x: Int32) -> Int32 = f(x)
-                def twice<T: Any>(f: Fn(T) -> T, x: T) -> T = f(f(x))
+                def twice<T: Any>(f: Fn(T) -> T, x: T) -> T = *f(f(x))
                 def compose(f: Fn(Int32) -> Int32, g: Fn(Int32) -> Int32) -> Fn(Int32) -> Int32 = |x| g(f(x))
                 def count(n: Int32, step: Fn(Int32) -> Int32) -> Int32 = if n == 0 then 0 else step(Main.count(n - 1, step))
                 def main() -> Int32 =
@@ -530,8 +530,8 @@ class BackendTests(unittest.TestCase):
                     let add = |x: Int32| x + k in
                     let unit = || () in
                     let u = unit() in
-                    let both = Main.compose(add, |x| x * 10) in
-                    Main.apply(|y| y * 2, 5) * 100000 + add(1) * 10000 + both(1) * 100
+                    let both = Main.compose(*add, |x| x * 10) in
+                    Main.apply(|y| y * 2, 5) * 100000 + *add(1) * 10000 + both(1) * 100
                         + Main.twice(add, 1) + Point { x = 2, y = 1 }.scaler()(4) * 1000000
             """)
         self.assertEqual(execute(compile_text(program)), "10044007")
@@ -642,9 +642,9 @@ class BackendTests(unittest.TestCase):
             # An array meets a bound its elements meet, and is compared where
             # a struct, a box or a span holds it.
             "Ask.same(a, a)": True,
-            "Ask.same(ps, rs)": False,
+            "Ask.same(*ps, *rs)": False,
             "Ask.differ(a, b)": True,
-            "Ask.both(ps, qs)": True,
+            "Ask.both(*ps, qs)": True,
             "Ask.both(ps, rs)": False,
             # Arrays compared as the last thing a method does, their elements
             # values in memory with nothing to count.
@@ -686,15 +686,15 @@ class BackendTests(unittest.TestCase):
                 def make(n: Int32) -> Text = fmt("text{}", n)
                 def eat(t: Text) -> USize = t.utf8().len()
                 def both(a: Text, b: Text) -> Text = fmt("{}+{}", a, b)
-                def twice(a: Text) -> Text = K.both(a, a)
+                def twice(a: Text) -> Text = K.both(*a, a)
                 def pick(c: Bool, a: Text, b: Text) -> Text = if c then a else b
                 def either(c: Bool, a: Text) -> USize = if c then K.eat(a) else 0
                 def unused(a: Text, b: Text) -> Text = b
                 def skip(c: Bool, a: Text) -> Bool = c and K.eat(a) == 5
-                def later(a: Text) -> Text = a.concat(K.both(a, a))
+                def later(a: Text) -> Text = a.concat(K.both(*a, *a))
                 def all(n: Int32) -> Span<Text> = [K.make(n), K.make(n + 1)].span()
                 def count(xs: Span<Text>) -> USize = xs.len()
-                def last(xs: Span<Text>) -> Text = xs[K.count(xs) - 1]
+                def last(xs: Span<Text>) -> Text = xs[K.count(*xs) - 1]
                 def loop(n: Int32, a: Text) -> USize =
                     if n == 0 then K.eat(a) else K.loop(n - 1, a)
                 def apply(f: Fn(Text) -> Text, a: Text) -> Text = f(a)
@@ -703,7 +703,7 @@ class BackendTests(unittest.TestCase):
             derive(PartialEq)
 
             impl Pair: Display =
-                def display(self) -> Text = left.concat(right)
+                def display(self) -> Text = left.concat(*right)
 
             impl Pair =
                 def first(self) -> Text = left
@@ -725,14 +725,14 @@ class BackendTests(unittest.TestCase):
             """)
         pair = "Pair { left = K.make(1), right = K.make(2) }"
         tree = (
-            "let leaf = &Tree.Leaf in let tree = Tree.Node { left = leaf,"
-            " name = K.make(1), right = &Tree.Node { left = leaf, name ="
+            "let leaf = &Tree.Leaf in let tree = Tree.Node { left = *leaf,"
+            " name = K.make(1), right = &Tree.Node { left = *leaf, name ="
             " K.make(2), right = leaf } } in "
         )
         cases = {
             # A value used twice is counted once more; its last use hands it on.
             "K.twice(K.make(1))": "text1+text1",
-            "let a = K.make(1) in let a = a.concat(a) in a": "text1text1",
+            "let a = K.make(1) in let a = a.concat(*a) in a": "text1text1",
             # What a branch does not use, it releases; so does an `and` whose
             # right side does not run; and a parameter nothing uses goes first.
             "K.pick(true, K.make(1), K.make(2))": "text1",
@@ -747,16 +747,16 @@ class BackendTests(unittest.TestCase):
             "K.later(K.make(1))": "text1text1+text1",
             "K.last(K.all(1))": "text2",
             "let a = K.make(1) in let b = K.make(2) in"
-            " K.both(if a == b then a else b, a)": "text2+text1",
+            " K.both(if a == b then *a else b, a)": "text2+text1",
             # A loop hands its parameter on at every step.
             "K.loop(100000, K.make(7))": "5",
             # A closure owns what it captures, and its code owns its arguments.
             "let a = K.make(1) in let f = |b: Text| K.both(a, b) in f(K.make(2))": "text1+text2",
-            'let f = |b: Text| b.concat("!") in K.both(f("a"), f("b"))': "a!+b!",
+            'let f = |b: Text| b.concat("!") in K.both(*f("a"), f("b"))': "a!+b!",
             'K.apply(|t| t.concat("?"), K.make(4))': "text4?",
             # The parts of a value: read, bound by a pattern, or left unused.
             f"let p = {pair} in p == p": "true",
-            f"let p = {pair} in K.both(p.left, p.right)": "text1+text2",
+            f"let p = {pair} in K.both(*p.left, p.right)": "text1+text2",
             f"let Pair {{ left, right }} = {pair} in K.both(right, left)": "text2+text1",
             f"let Pair {{ left, right = _ }} = {pair} in left": "text1",
             f"let _ = {pair} in 0": "0",
@@ -766,7 +766,7 @@ class BackendTests(unittest.TestCase):
             # Each value of a format is worked out before any is spelled.
             f'let p = {pair} in fmt("{{}} {{}}", p, p)': "text1text2 text1text2",
             tree + 'tree.names("")': "text1text2",
-            tree + "tree.depth() + tree.depth()": "2",
+            tree + "*tree.depth() + tree.depth()": "2",
         }
         body = "\n".join(f"show({case});" for case in cases) + "\n()"
         expected = "".join(f"{answer}\n" for answer in cases.values())
@@ -787,9 +787,9 @@ class BackendTests(unittest.TestCase):
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_a_copy_is_written_with_a_star(self) -> None:
-        # With copies explicit, handing a variable on gives it up, and `*x`
-        # is another reference to what it holds. An operator, `fmt` and
-        # reading a part that holds no block give nothing up.
+        # Handing a variable on gives it up, and `*x` is another reference to
+        # what it holds. An operator, `fmt` and reading a part that holds no
+        # block give nothing up.
         declarations = textwrap.dedent("""\
             struct K
 
@@ -808,6 +808,7 @@ class BackendTests(unittest.TestCase):
             "K.eat(*a) + K.eat(a)": "10",
             'fmt("{}{}", a, a)': "text1text1",
             "a == a": "true",
+            "a.utf8().len() + K.eat(a)": "10",
             "*a.utf8().len() + K.eat(a)": "10",
             "p.x + p.x": "14",
             "K.both(*p.name, p.name)": "text2+text2",
@@ -818,14 +819,13 @@ class BackendTests(unittest.TestCase):
         }
         for case, answer in written.items():
             program = main_program(f"{setup}show({case})", declarations)
-            for explicit in (False, True):
-                with self.subTest(case=case, explicit=explicit):
-                    self.assertEqual(run(program, explicit=explicit), f"{answer}\n")
+            with self.subTest(case=case):
+                self.assertEqual(run(program), f"{answer}\n")
         unwritten = {
             "K.both(a, a)": "a",
             "(let b = a in K.both(a, b))": "a",
             "K.eat(a) + K.eat(a)": "a",
-            "a.utf8().len() + K.eat(a)": "a",
+            "(let b = a.utf8() in b.len() + K.eat(a))": "a",
             "K.both(p.name, p.name)": "p",
             "(let f = |x: Int32| x + 1 in f(1) + f(2))": "f",
             "(let f = || K.eat(a) in f() + K.eat(a))": "a",
@@ -834,13 +834,18 @@ class BackendTests(unittest.TestCase):
         }
         for case, name in unwritten.items():
             program = main_program(f"{setup}show({case})", declarations)
-            compile_text(program)
             with self.subTest(case=case), self.assertRaises(UserError) as raised:
-                compile_text(program, explicit=True)
+                compile_text(program)
             self.assertEqual(raised.exception.id, "given-up")
             self.assertIn(f"`*{name}`", raised.exception.message)
         with self.assertRaises(ParseError):
             compile_text(main_program(f"{setup}show(*K.make(3))", declarations))
+        # A type parameter stands for a type that holds a block somewhere it
+        # is used, so a value of one is given up whatever it stands for here.
+        generic = "struct G impl G = def keep<T: Any>(x: T) -> T = let y = x in x"
+        with self.assertRaises(UserError) as raised:
+            compile_text(main_program("show(G.keep(1))", generic))
+        self.assertEqual(raised.exception.id, "given-up")
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_a_copied_tree_shares_what_an_insert_leaves(self) -> None:
@@ -880,9 +885,7 @@ class BackendTests(unittest.TestCase):
                     let again = Main.insert(small, 9) in
                     Print.print(fmt("{} {} {}\\n", before, Main.sum(grown), Main.sum(again)))
             """)
-        for explicit in (False, True):
-            with self.subTest(explicit=explicit):
-                self.assertEqual(run(program, explicit=explicit), "15 16 24\n")
+        self.assertEqual(run(program), "15 16 24\n")
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_a_box_with_one_owner_is_reused(self) -> None:
@@ -906,7 +909,7 @@ class BackendTests(unittest.TestCase):
                     match xs with
                     | List.Nil -> acc
                     | List.Cons { head, tail } -> L.sum(tail, acc + head)
-                def shared(xs: &List) -> Int32 = L.sum(L.map(xs), 0) + L.sum(xs, 0)
+                def shared(xs: &List) -> Int32 = L.sum(L.map(*xs), 0) + L.sum(xs, 0)
                 def tails(xs: &List) -> &List =
                     match xs with
                     | List.Nil -> &List.Nil
@@ -919,7 +922,7 @@ class BackendTests(unittest.TestCase):
                     match tree with
                     | Tree.Leaf -> &Tree.Leaf
                     | Tree.Node { left, name = _, right } ->
-                        &Tree.Node { left = L.rename(left, to), name = to, right = L.rename(right, to) }
+                        &Tree.Node { left = L.rename(left, *to), name = to, right = L.rename(right, *to) }
                 def names(tree: &Tree, so_far: Text) -> Text =
                     match tree with
                     | Tree.Leaf -> so_far
@@ -927,7 +930,7 @@ class BackendTests(unittest.TestCase):
                 def sets(n: Int32, xs: Span<Text>) -> Span<Text> =
                     if n == 0 then xs else L.sets(n - 1, xs.set(USize(n - 1), fmt("t{}", n)))
                 def join(xs: Span<Text>, i: USize, acc: Text) -> Text =
-                    if i == xs.len() then acc else L.join(xs, i + 1, acc.concat(xs[i]))
+                    if i == xs.len() then acc else L.join(xs, i + 1, acc.concat(*xs[i]))
             """)
 
         def node(name: str) -> str:
@@ -936,14 +939,14 @@ class BackendTests(unittest.TestCase):
         cases = {
             "L.sum(L.map(L.build(5, &List.Nil)), 0)": "150",
             "L.shared(L.build(5, &List.Nil))": "165",
-            "let xs = L.build(4, &List.Nil) in L.sum(L.map(xs), 0) + L.sum(L.map(xs), 0)": "200",
+            "let xs = L.build(4, &List.Nil) in L.sum(L.map(*xs), 0) + L.sum(L.map(xs), 0)": "200",
             "L.sum(L.tails(L.build(5, &List.Nil)), 0)": "14",
             "L.sum(L.firsts(L.build(5, &List.Nil)), 0)": "1",
             f'L.names(L.rename(&Tree.Node {{ left = {node("a")}, name = fmt("b{{}}", 2), right = {node("c")} }}, fmt("x{{}}", 0)), "")': "x0x0x0",
-            f'let t = {node("a")} in L.names(L.rename(t, "z"), "").concat(L.names(t, ""))': "za1",
+            f'let t = {node("a")} in L.names(L.rename(*t, "z"), "").concat(L.names(t, ""))': "za1",
             'let xs = Span<Text>.make(3, |i| fmt("s{}", i)) in L.join(L.sets(3, xs), 0, "")': "t1t2t3",
-            'let xs = Span<Text>.make(3, |i| fmt("s{}", i)) in L.join(L.sets(2, xs), 0, "").concat(L.join(xs, 0, ""))': "t1t2s2s0s1s2",
-            'let xs = Span<Text>.make(4, |i| fmt("s{}", i)) in L.join(xs.subspan(1, 2).set(0, "new"), 0, "").concat(L.join(xs, 0, ""))': "news2s0s1s2s3",
+            'let xs = Span<Text>.make(3, |i| fmt("s{}", i)) in L.join(L.sets(2, *xs), 0, "").concat(L.join(xs, 0, ""))': "t1t2s2s0s1s2",
+            'let xs = Span<Text>.make(4, |i| fmt("s{}", i)) in L.join(*xs.subspan(1, 2).set(0, "new"), 0, "").concat(L.join(xs, 0, ""))': "news2s0s1s2s3",
         }
         body = "\n".join(f"show({case});" for case in cases) + "\n()"
         expected = "".join(f"{answer}\n" for answer in cases.values())
@@ -1135,7 +1138,7 @@ class BackendTests(unittest.TestCase):
             "Span<Span<Int32>>.make(3, |i| S.squares(i + 1))[2][2]": "4",
             # The closure may be any, and hold what it likes.
             "let k = 10 in Span<Int32>.make(4, |i: USize| Int32(i) + k)[3]": "13",
-            "let f = |i: USize| Int32(i) * 2 in Span<Int32>.make(3, f)[2] + f(1)": "6",
+            "let f = |i: USize| Int32(i) * 2 in Span<Int32>.make(3, *f)[2] + f(1)": "6",
         }
         body = "\n".join(f"show({case});" for case in cases) + "\n()"
         expected = "".join(f"{answer}\n" for answer in cases.values())
@@ -1187,7 +1190,7 @@ class BackendTests(unittest.TestCase):
             impl Lists =
                 def labels<T: Label, n: USize>(values: Arr<T, n>, at: USize, so_far: Text) -> Text =
                     if at == n then so_far
-                    else Lists.labels(values, at + 1, fmt("{} {}", so_far, values[at].label()))
+                    else Lists.labels(values, at + 1, fmt("{} {}", so_far, *values[at].label()))
 
                 def sum<n: USize>(values: Arr<Int32, n>) -> Int32 = Lists.sum_from(values, 0)
 
@@ -1514,7 +1517,7 @@ class BackendTests(unittest.TestCase):
             ),
             ("let b = a.subspan(1, 3).subspan(2, 1) in b[0]", "4"),
             ("Int32(a.subspan(5, 0).len())", "0"),
-            ("let b = a.subspan(0, 5) in if b == a then 1 else 0", "1"),
+            ("let b = *a.subspan(0, 5) in if b == a then 1 else 0", "1"),
         )
         for main, expected in cases:
             with self.subTest(main=main):
@@ -2420,7 +2423,7 @@ class BackendTests(unittest.TestCase):
                 def name(self) -> Text = "b"
             struct G
             impl G =
-                def both<T: A + B>(value: T) -> Text = A.name(value).concat(B.name(value))
+                def both<T: A + B>(value: T) -> Text = A.name(*value).concat(B.name(value))
             """)
         body = 'show(fmt("{}{}{}", A.name(S {}), B.name(S {}), G.both(S {}))); show(A.twice<Int32>(S {}, 7)); show(A.twice(S {}, 8))'
         self.assertEqual(run(main_program(body, declarations)), "abab\n7\n8\n")
@@ -2476,7 +2479,7 @@ class BackendTests(unittest.TestCase):
                 def map<V: Any>(self, f: Fn(Int32) -> V) -> V = f(n)
             struct G
             impl G =
-                def twice<T: Loud>(x: T) -> Text = fmt("{}{}", x.shout(), x.name())
+                def twice<T: Loud>(x: T) -> Text = fmt("{}{}", *x.shout(), x.name())
             """)
         body = "show(G.twice(S { n = 2 })); show(S { n = 2 }.map(|x: Int32| x + 1))"
         self.assertEqual(run(main_program(body, declarations)), "s!s\n3\n")
@@ -2566,7 +2569,7 @@ class BackendTests(unittest.TestCase):
                         Loops.texts(n - 1, fmt("{}", "0123456789".concat(last).utf8().len()))
                 def boxes(n: Int32, held: &Named) -> USize =
                     if n == 0 then held.tags.len() else
-                        Loops.boxes(n - 1, &Named { name = held.name, tags = held.tags.subspan(0, 1) })
+                        Loops.boxes(n - 1, &Named { name = *held.name, tags = held.tags.subspan(0, 1) })
                 def closures(n: Int32, f: Fn(Int32) -> Int32) -> Int32 =
                     if n == 0 then f(0) else
                         let text = fmt("{}", n) in
@@ -2575,11 +2578,11 @@ class BackendTests(unittest.TestCase):
             """)
         cases = {
             # Blocks shared by several owners, and owners of several kinds.
-            'let tags = ["a", "b"].span() in let n = Named { name = "n", tags = tags } in let copies = [n, n, n] in show(copies[2].tags[1])': "b\n",
-            'let leaf = &Tree.Leaf in let tree = Tree.Node { left = leaf, value = fmt("{}", 1), right = &Tree.Node { left = leaf, value = "v", right = leaf } } in show(tree.size())': "2\n",
-            'let a = &Tree.Leaf in let b = &Tree.Node { left = a, value = fmt("{}", 2), right = a } in show(Loops.pick(false, a, b).size()); show(Loops.pick(true, a, b).size())': "1\n0\n",
+            'let tags = ["a", "b"].span() in let n = Named { name = "n", tags = tags } in let copies = [*n, *n, n] in show(copies[2].tags[1])': "b\n",
+            'let leaf = &Tree.Leaf in let tree = Tree.Node { left = *leaf, value = fmt("{}", 1), right = &Tree.Node { left = *leaf, value = "v", right = leaf } } in show(tree.size())': "2\n",
+            'let a = &Tree.Leaf in let b = &Tree.Node { left = *a, value = fmt("{}", 2), right = *a } in show(Loops.pick(false, *a, *b).size()); show(Loops.pick(true, a, b).size())': "1\n0\n",
             # A closure owns what it captures, and the call that runs it owns it.
-            'let prefix = fmt("{}-", 7) in let f = |n: Int32| fmt("{}{}", prefix, n) in let g = || f(1).concat(f(2)) in show(g())': "7-17-2\n",
+            'let prefix = fmt("{}-", 7) in let f = |n: Int32| fmt("{}{}", prefix, n) in let g = || *f(1).concat(f(2)) in show(g())': "7-17-2\n",
             # Loops: each turn frees what the turn before made.
             'show(Loops.texts(200000, "").utf8().len())': "2\n",
             'show(Loops.boxes(200000, &Named { name = fmt("{}", 1), tags = [fmt("{}", 2), "b"].span() }))': "1\n",
@@ -2770,12 +2773,11 @@ def spell_float(value: float, bits: int) -> str:
     return ("-" if value < 0 else "") + body
 
 
-def run(text: str, arch: vocab.Arch = "wasm32", explicit: bool = False) -> str:
+def run(text: str, arch: vocab.Arch = "wasm32") -> str:
     """Build a program for Node with its runtime, run it, and answer its output."""
     assert NODE is not None
     file = parse(text)
-    sources = (modules.Source("main", file),)
-    wat = wasm.emit(lower.lower(sources, "Main", arch, explicit))
+    wat = wasm.emit(lower.lower((modules.Source("main", file),), "Main", arch))
     with tempfile.TemporaryDirectory() as directory:
         bundle = dist.build(wat, Path(directory) / "main", "nodejs", file.loc)
         return run_bundle(bundle)
@@ -2831,9 +2833,8 @@ def main_program(body: str, declarations: str = "") -> str:
     )
 
 
-def compile_text(text: str, explicit: bool = False) -> lir.Module:
-    sources = (modules.Source("main", parse(text)),)
-    return lower.lower(sources, "Main", explicit=explicit)
+def compile_text(text: str) -> lir.Module:
+    return lower.lower((modules.Source("main", parse(text)),), "Main")
 
 
 def load_program(files: dict[str, str]) -> lir.Module:

@@ -43,6 +43,7 @@ __all__ = [
     "Type",
     "describe",
     "erase",
+    "is_generic",
     "is_rigid",
     "number",
 ]
@@ -104,6 +105,25 @@ def is_rigid(type_: Type) -> bool:
             return any(map(is_rigid, arguments))
         case FnType(params=params, result=result):
             return any(map(is_rigid, (*params, result)))
+        case PrimitiveType() | LengthType():
+            return False
+
+
+def is_generic(type_: Type) -> bool:
+    """Whether a type mentions a type parameter, whatever it stands for."""
+    match type_:
+        case ParamType(const=const):
+            return not const
+        case ArrayType(element=element) | SpanType(element=element):
+            return is_generic(element)
+        case BoxType(element=element):
+            return is_generic(element)
+        case RecordType(fields=fields):
+            return any(is_generic(f.type) for f in fields)
+        case StructType(arguments=arguments) | EnumType(arguments=arguments):
+            return any(map(is_generic, arguments))
+        case FnType(params=params, result=result):
+            return any(map(is_generic, (*params, result)))
         case PrimitiveType() | LengthType():
             return False
 

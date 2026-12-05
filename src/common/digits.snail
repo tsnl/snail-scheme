@@ -91,14 +91,14 @@ impl Digits =
         if count <= point and point <= 21 then
             fmt("{}{}{}", sign, digits, Digits.zeros(point - count))
         else if 0 < point and point <= 21 then
-            let whole = Digits.part(digits, 0, point) in
+            let whole = Digits.part(*digits, 0, point) in
             fmt("{}{}.{}", sign, whole, Digits.part(digits, point, count - point))
         else if -6 < point and point <= 0 then
             fmt("{}0.{}{}", sign, Digits.zeros(0 - point), digits)
         else
             let power = Digits.signed(Int64(point - 1)) in
             let plus = if point < 1 then "" else "+" in
-            let rest = Digits.part(digits, 1, count - 1) in
+            let rest = Digits.part(*digits, 1, count - 1) in
             let dot = if count == 1 then "" else "." in
             fmt("{}{}{}{}e{}{}", sign, Digits.part(digits, 0, 1), dot, rest, plus, power)
 

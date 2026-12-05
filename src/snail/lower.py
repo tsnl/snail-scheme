@@ -51,7 +51,7 @@ from .typer import (
     written_pattern,
 )
 
-__all__ = ["Copy", "lower", "unwritten_copies"]
+__all__ = ["lower"]
 
 
 #
@@ -60,15 +60,10 @@ __all__ = ["Copy", "lower", "unwritten_copies"]
 
 
 def lower(
-    sources: tuple[modules.Source, ...],
-    entry: str,
-    arch: vocab.Arch = "wasm32",
-    explicit: bool = False,
+    sources: tuple[modules.Source, ...], entry: str, arch: vocab.Arch = "wasm32"
 ) -> lir.Module:
-    """`explicit` makes a copy the source does not write an error: a variable
-    is given up where it is handed on, unless it is written `*x`."""
     program = lowered(sources, entry, arch)
-    for copy in program.copies.values() if explicit else ():
+    for copy in program.copies.values():
         raise given_up_error(copy)
     return lir.Module(
         tuple(program.functions.values()),
@@ -77,14 +72,6 @@ def lower(
         program.pointer.valtype,
         program.data_end,
     )
-
-
-def unwritten_copies(
-    sources: tuple[modules.Source, ...], entry: str, arch: vocab.Arch = "wasm32"
-) -> tuple[Copy, ...]:
-    """Each place a program hands on a variable it uses again later, with no
-    `*`: what `explicit` would refuse."""
-    return tuple(lowered(sources, entry, arch).copies.values())
 
 
 def lowered(
@@ -503,6 +490,12 @@ class Program:
         if name not in self.counts:
             self.counts[name] = self.type_holds_block(erased)
         return self.counts[name]
+
+    def may_hold_block(self, type_: t.Type) -> bool:
+        """Whether a value of the type is given up where it is handed on: it
+        holds a counted block, or its type has a parameter, which stands for
+        a type that holds one somewhere it is used."""
+        return t.is_generic(type_) or self.holds_counted_block(type_)
 
     def type_holds_block(self, type_: t.Type) -> bool:
         match type_:
@@ -1494,8 +1487,9 @@ class Copy:
     name: str
 
 
-# What reads a part of its receiver, which is then no copy of the whole.
-PLACES = (ast.LidExpr, ast.ParenExpr, ast.DotExpr, ast.DerefExpr, ast.IndexExpr)
+# The builtins that answer a view of what their receiver holds, as reading a
+# field does: `x.utf8().len()` only reads `x`.
+VIEWS = ("utf8", "subspan")
 
 
 def place_root(node: ast.Expr) -> ast.LidExpr | None:
@@ -1691,19 +1685,17 @@ class Body:
         value = self.expr_by_kind(node, expected)
         mark, slots.mark = slots.mark, outer
         slots.at = around or node.loc
-        return self.copy_noted(node, self.lowerer.release_temporaries(value, mark))
+        return self.copy_noted(self.lowerer.release_temporaries(value, mark))
 
-    def copy_noted(self, node: ast.Expr, value: Typed) -> Typed:
+    def copy_noted(self, value: Typed) -> Typed:
         """Note the copy that handing this value on would take: it is read
         out of a variable that is used again later, with no `*`. A part that
         holds no block is only read, and so is what `read` is told of."""
         mention = value.again
         if mention is None:
             return value
-        if not isinstance(node, PLACES):
-            return replace(value, again=None)
         copies, key = self.lowerer.program.copies, (id(mention), mention.name)
-        if self.lowerer.program.holds_counted_block(value.type):
+        if self.lowerer.program.may_hold_block(value.type):
             copies[key] = Copy(mention.loc, mention.name)
         else:
             copies.pop(key, None)
@@ -1729,7 +1721,7 @@ class Body:
         again later is a copy, and no `*` can be written on it."""
         program = self.lowerer.program
         for name in sorted(self.uses.captured_again.get(id(node), ())):
-            if program.holds_counted_block(self.values[name].type):
+            if program.may_hold_block(self.values[name].type):
                 program.copies[id(node), name] = Copy(node.loc, name)
 
     def expr_by_kind(self, node: ast.Expr, expected: t.Type | None) -> Typed:
@@ -2258,7 +2250,9 @@ class Body:
             typer.visit_builtin_call(node, callee, types_of(arguments))
             if not lowerer.program.holds_counted_block(callee.result):
                 self.read(receiver, *arguments)
-            return lowerer.visit_builtin_call(node, callee, receiver, arguments)
+            made = lowerer.visit_builtin_call(node, callee, receiver, arguments)
+            viewed = receiver if callee.name in VIEWS else None
+            return replace(made, again=viewed.again if viewed else None)
         signature = typer.method_signature(callee, node, expected, self.scope)
         arguments, signature = self.arguments_in_turn(signature, node.arguments)
         call = typer.visit_method_call(node, callee, signature, types_of(arguments))
@@ -3637,12 +3631,12 @@ class LastUses:
         self, operands: tuple[ast.BaseNode, ...], after: frozenset[Var]
     ) -> dict[Var, int]:
         """Each variable that is itself an operand and is not used after the
-        whole, to the first operand that is it: the first not written as a
-        copy, when one is."""
-        mentions = [(o, at) for at, o in enumerate(operands) if self.is_variable(o)]
+        whole, to the first operand that is it. One written as a copy hands
+        nothing on."""
         first: dict[Var, int] = {}
-        for operand, index in sorted(mentions, key=lambda mention: mention[0].copy):
-            first.setdefault(self.scope[operand.name], index)
+        for index, operand in enumerate(operands):
+            if self.is_variable(operand) and not operand.copy:
+                first.setdefault(self.scope[operand.name], index)
         return {v: at for v, at in first.items() if v not in after}
 
 

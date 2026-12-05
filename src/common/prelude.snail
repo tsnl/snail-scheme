@@ -174,7 +174,7 @@ impl Text =
     ## The text whose UTF-8 is a span of bytes, which it shares, or nothing
     ## when the bytes are not well-formed UTF-8. `text.utf8()` is its inverse.
     def try_from_utf8(bytes: Span<UInt8>) -> Option<Text> =
-        if Utf8.valid(bytes) then Option.Some { value = Text(bytes) } else Option.None
+        if Utf8.valid(*bytes) then Option.Some { value = Text(bytes) } else Option.None
 
 ## What `fmt` can hold: `fmt("n = {}\n", n)` puts `n.display()` where the `{}`
 ## is. A type displays itself through its parts:

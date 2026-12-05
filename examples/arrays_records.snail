@@ -19,7 +19,7 @@ impl ArrayMath =
     ## same array.
     def sum(values: Span<Int32>, total: Int32) -> Int32 =
         if values.len() == 0 then total else
-            ArrayMath.sum(values.subspan(1, values.len() - 1), total + values[0])
+            ArrayMath.sum(*values.subspan(1, values.len() - 1), total + values[0])
 
 struct Print
 

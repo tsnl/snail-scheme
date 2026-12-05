@@ -48,7 +48,6 @@ class Options:
     emit: str
     arch: vocab.Arch
     target: vocab.Target
-    copies: str
 
     @staticmethod
     def of(args: argparse.Namespace) -> Options:
@@ -59,7 +58,6 @@ class Options:
             cast(str, args.emit),
             cast(vocab.Arch, args.arch),
             cast(vocab.Target, args.target),
-            cast(str, args.copies),
         )
 
     @property
@@ -77,11 +75,7 @@ def compile_program(options: Options) -> None:
     if options.emit == "ast":
         text = pformat(tree, sort_dicts=False) + "\n"
         return write_output(output.with_suffix(".ast"), text)
-    sources = modules.load(path, parser)
-    if options.copies == "list":
-        return list_unwritten_copies(sources, options)
-    explicit = options.copies == "explicit"
-    module = lower.lower(sources, options.entry, options.arch, explicit)
+    module = lower.lower(modules.load(path, parser), options.entry, options.arch)
     if options.emit == "check":
         return None
     if options.emit == "lir":
@@ -94,13 +88,6 @@ def compile_program(options: Options) -> None:
         raise SystemExit(dist.execute(bundle, tree.loc))
     print(bundle.entry)
     return None
-
-
-def list_unwritten_copies(
-    sources: tuple[modules.Source, ...], options: Options
-) -> None:
-    for copy in lower.unwritten_copies(sources, options.entry, options.arch):
-        print(f"{copy.loc.as_link()}: `{copy.name}` is copied")
 
 
 #
@@ -120,12 +107,6 @@ def configure_arguments(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument(
         "--emit", choices=("ast", "check", "lir", "wat", "bundle"), default="bundle"
-    )
-    parser.add_argument(
-        "--copies",
-        choices=("implicit", "explicit", "list"),
-        default="implicit",
-        help="whether a copy must be written `*x`, or list those that are not",
     )
 
 
