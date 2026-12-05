@@ -362,17 +362,6 @@ class Program:
             return lir.Nothing()
         return lir.If(self.compare("ne", kept.place, 0), freed, lir.Nothing())
 
-    def reuse_or_release(self, box: lir.Expr, element: t.Type) -> lir.Expr:
-        """Give up a box for the next box of its size to take. When this was
-        its one owner, what it held is released and the block is the answer.
-        Otherwise it has one owner fewer, and the answer is no block."""
-        held = self.release_at(
-            element, self.offset_address(box, self.box_header_bytes(element))
-        )
-        unique = self.compare("eq", self.read_word(box, 0), 1)
-        shared = lir.Seq(lir.Call("@last", (box,), I32), lir.Const(self.pointer, 0))
-        return lir.If(unique, lir.Seq(held, box), shared)
-
     def span_set(
         self,
         slots: Slots,
@@ -3091,9 +3080,9 @@ class Lowerer:
         arguments: tuple[Typed, ...],
     ) -> Typed:
         """Each argument is handed over when this call owns it, and lent
-        otherwise; the callee is lowered for the way it is passed them.
-        Pending values are released after a call that was lent a part of
-        one."""
+        otherwise; the callee is lowered for the way it is passed them. What
+        is lent is a variable that stands where it is, or what was lent to
+        this function, so nothing the call reads is released before it."""
         program = self.program
         extern = call.method.node.link_name is not None
         site = binding_site(node.method, node.loc)
@@ -3101,15 +3090,10 @@ class Lowerer:
         lent = tuple(not extern and self.lends(a) for a in given)
         specialization = Specialization.at(call.method, call.type_arguments, lent)
         program.request_specialization(specialization)
-        ours = any(
-            to and not a.lent and (self.owns(a) or not is_stable_place(a.ir))
-            for a, to in zip(given, lent, strict=True)
-        )
         if not extern:
             given = tuple(self.passed(a, to) for a, to in zip(given, lent, strict=True))
-        mark = None if ours else self.slots.mark
         return self.call_function(
-            specialization.name, extern, given, call.result, site, None, mark
+            specialization.name, extern, given, call.result, site, None, self.slots.mark
         )
 
     def call_function(
