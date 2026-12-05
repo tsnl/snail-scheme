@@ -848,6 +848,53 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(raised.exception.id, "given-up")
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    def test_a_vec_is_set_where_it_is_unless_it_is_shared(self) -> None:
+        # A Vec is one pointer to a counted block. `set` writes where the
+        # value is when nothing else refers to the block, and into a copy of
+        # it otherwise, so a Vec kept with `*` is as it was. Each case ends
+        # with no block left allocated.
+        declarations = textwrap.dedent("""\
+            struct V
+
+            impl V =
+                def texts(n: USize) -> Vec<Text> = Vec<Text>.make(n, |i| fmt("s{}", i))
+                def join(xs: Span<Text>, i: USize, acc: Text) -> Text =
+                    if i == xs.len() then acc else V.join(xs, i + 1, acc.concat(*xs[i]))
+                def all(v: Vec<Text>) -> Text = V.join(v.span(), 0, "")
+                def bump(n: Int32, v: Vec<Int32>) -> Vec<Int32> =
+                    if n == 0 then v else V.bump(n - 1, v.set(0, v[0] + 1))
+                def rest(v: Vec<Text>, i: USize, acc: Text) -> Text =
+                    if i == v.len() then acc else V.rest(v, i + 1, acc.concat(*v[i]))
+            """)
+        cases = {
+            "Vec<Int32>.make(3, |i| Int32(i) * 2)[2]": "4",
+            "Vec<Int32>.make(3, |i| Int32(i)).len()": "3",
+            "(let v = Vec<Int32>.make(3, |i| Int32(i)) in let w = *v.set(0, 9) in v[0] + w[0] + w[2])": "11",
+            "V.bump(100000, Vec<Int32>.make(1, |i| 0))[0]": "100000",
+            "V.all(V.texts(3))": "s0s1s2",
+            'V.all(V.texts(3).set(1, "new"))': "s0news2",
+            # The new value is worked out before the old one is let go of.
+            '(let v = V.texts(2) in V.all(v.set(0, *v[0].concat("!"))))': "s0!s1",
+            '(let v = V.texts(2) in let w = *v.set(0, "new") in fmt("{}{}{}", V.all(v), w[0], w[1]))': "s0s1news1",
+            # A span of a Vec is a view of it, and reading its length reads the Vec.
+            "(let v = V.texts(2) in v.span().len() + V.all(v).utf8().len())": "6",
+            '(let v = V.texts(2) in V.join(*v.span(), 0, "").concat(V.all(v)))': "s0s1s0s1",
+            # A closure that passes what it captures on as its last call.
+            '(let v = V.texts(3) in (|i: USize| V.rest(v, i, ""))(1))': "s1s2",
+            '(let v = V.texts(3) in let f = |i: USize| V.rest(v, i, "") in *f(0).concat(f(2)))': "s0s1s2s2",
+        }
+        for case, answer in cases.items():
+            program = main_program(f"show({case})", declarations)
+            with self.subTest(case=case):
+                self.assertEqual(run(program), f"{answer}\n")
+        program = main_program(
+            "let v = V.texts(2) in show(V.all(v.set(0, v[0])))", declarations
+        )
+        with self.assertRaises(UserError) as raised:
+            compile_text(program)
+        self.assertEqual(raised.exception.id, "given-up")
+
+    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_a_copied_tree_shares_what_an_insert_leaves(self) -> None:
         # `insert(tree, key)` gives the tree up and rebuilds the path where
         # it is. `insert(*tree, key)` keeps the tree: the path is copied and

@@ -41,6 +41,7 @@ __all__ = [
     "StructType",
     "TraitDecl",
     "Type",
+    "VecType",
     "describe",
     "erase",
     "is_generic",
@@ -68,6 +69,8 @@ def describe(type_: Type, qualified: bool = False) -> str:
             return f"Span<{describe(element, qualified)}>"
         case BoxType(element=element):
             return f"&{describe(element, qualified)}"
+        case VecType(element=element):
+            return f"Vec<{describe(element, qualified)}>"
         case RecordType(fields=fields):
             return (
                 "{"
@@ -97,7 +100,7 @@ def is_rigid(type_: Type) -> bool:
             return is_rigid(element) or is_rigid(length)
         case SpanType(element=element):
             return is_rigid(element)
-        case BoxType(element=element):
+        case BoxType(element=element) | VecType(element=element):
             return is_rigid(element)
         case RecordType(fields=fields):
             return any(is_rigid(f.type) for f in fields)
@@ -116,7 +119,7 @@ def is_generic(type_: Type) -> bool:
             return not const
         case ArrayType(element=element) | SpanType(element=element):
             return is_generic(element)
-        case BoxType(element=element):
+        case BoxType(element=element) | VecType(element=element):
             return is_generic(element)
         case RecordType(fields=fields):
             return any(is_generic(f.type) for f in fields)
@@ -153,6 +156,8 @@ def erase(type_: Type) -> Type:
             return SpanType(erase(element))
         case BoxType(element=element):
             return BoxType(erase(element))
+        case VecType(element=element):
+            return VecType(erase(element))
         case RecordType(fields=fields):
             return RecordType(tuple(Field(f.name, erase(f.type)) for f in fields))
         case StructType(declaration=declaration, arguments=arguments):
@@ -170,6 +175,7 @@ type Type = (
     | ArrayType
     | SpanType
     | BoxType
+    | VecType
     | RecordType
     | StructType
     | EnumType
@@ -318,6 +324,14 @@ class SpanType:
 class BoxType:
     """`&T`: a counted box on the heap that holds one `T`. It is the only
     pointer, so a type that holds itself holds a box of itself."""
+
+    element: Type
+
+
+@dataclass(frozen=True)
+class VecType:
+    """`Vec<T>`: a counted block of values side by side, its length before
+    them. It is one pointer, to what a span's box is."""
 
     element: Type
 
