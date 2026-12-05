@@ -1,0 +1,67 @@
+=== copied_span_let_set_in_struct
+struct Pair { a: Span<Int32>, b: Span<Int32> }
+---
+let v = Span<Int32>.make(2, |i| Int32(i) + 5) in
+let p = Pair { a = (let w = v in w.set(0, 9)), b = v } in
+show(p.a[0]); show(p.b[0])
+=== copied_span_let_set_binary
+---
+let v = Span<Int32>.make(2, |i| Int32(i) + 5) in
+show((let w = v in w.set(0, 9))[0] + v[0])
+=== copied_span_if_then_callee_sets
+struct M
+impl M =
+    def first(v: Span<Int32>) -> Int32 = v[0]
+    def bump(v: Span<Int32>) -> Int32 = M.first(v.set(0, 100))
+    def two(a: Span<Int32>, n: Int32) -> Int32 = a[0] + n
+---
+let v = Span<Int32>.make(2, |i| Int32(i) + 5) in
+let c = true in
+show(M.two(if c then v else v, M.bump(v)))
+=== copied_span_closure_arg
+struct M
+impl M =
+    def first(v: Span<Int32>) -> Int32 = v[0]
+    def two(n: Int32, a: Span<Int32>) -> Int32 = a[0] + n
+---
+let v = Span<Int32>.make(2, |i| Int32(i) + 5) in
+let k = |s: Span<Int32>| M.first(s.set(0, 100)) in
+show(M.two(k(v), v))
+=== copied_span_match_bind
+struct M
+impl M =
+    def two(a: Span<Int32>, b: Span<Int32>) -> Int32 = a[0] * 1000 + b[0]
+---
+let v = Span<Int32>.make(2, |i| Int32(i) + 5) in
+show(M.two((match v with | w -> w.set(0, 9)), v))
+=== lendable_utf8_and_handed
+struct M
+impl M =
+    def eat(t: Text) -> USize = t.utf8().len()
+    def h(bytes: Span<UInt8>, t: Text) -> Text =
+        let n = M.eat(t) in
+        let junk = Span<Text>.make(6, |i| fmt("zzzzzzzzzz{}", i)) in
+        fmt("{}:{}:{}", n, junk[5], bytes[0])
+---
+let t = fmt("abcdefghij{}", 1) in
+show(M.h(t.utf8(), t))
+=== self_first_field_last_use
+struct P { s: Text, n: Int32 }
+struct M
+impl M =
+    def noise(t: Text) -> Text =
+        let junk = Span<Text>.make(6, |i| fmt("zzzzzzzzzz{}", i)) in junk[5].concat(t)
+impl P =
+    def f(self) -> Text = M.noise(s)
+---
+show(P { s = fmt("abcdefghij{}", 1), n = 2 }.f())
+=== self_second_field_last_use
+struct P { n: Int32, s: Text }
+struct M
+impl M =
+    def noise(t: Text) -> Text =
+        let junk = Span<Text>.make(6, |i| fmt("zzzzzzzzzz{}", i)) in junk[5].concat(t)
+impl P =
+    def f(self) -> Text = M.noise(s)
+---
+show(P { n = 2, s = fmt("abcdefghij{}", 1) }.f())

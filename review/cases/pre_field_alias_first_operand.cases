@@ -1,0 +1,15 @@
+=== pre_alias_first_operand *
+struct Acct { id: Int32, name: Text }
+struct M
+impl M =
+    def mk(n: Int32) -> Acct = Acct { id = n, name = fmt("account-number-{}", n) }
+    def two(n: Int32, t: Text) -> Text = fmt("{}:{}", n, t)
+impl Acct =
+    def renamed(self, suffix: Text) -> Acct = Acct { id = id, name = fmt("{}{}", name, suffix) }
+    def shown(self) -> Text = M.two(id, name)
+    def plus(self) -> Text = fmt("{}", id + Int32(name.utf8().len()))
+---
+show(M.mk(2).renamed(fmt("-{}", 7)).name)
+show(M.mk(2).shown())
+show(M.mk(2).plus())
+let a = M.mk(2) in show(a.renamed("x").name.concat(a.shown()))

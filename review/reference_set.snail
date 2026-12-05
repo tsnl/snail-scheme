@@ -1,0 +1,8 @@
+## The reference `set` the review appended to a copy of main's prelude
+## (src/common/prelude.snail), so that main can run programs that use `set`
+## and be compared with the branch.
+for<T: Any>
+impl Span<T> =
+    def set(self, index: USize, value: T) -> Span<T> =
+        let _ = self[index] in
+        Span<T>.make(self.len(), |j| if j == index then value else self[j])

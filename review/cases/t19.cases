@@ -1,0 +1,52 @@
+=== self_fields *
+enum List = Nil | Cons { head: Int32, tail: &List }
+struct Acct { id: Int32, name: Text, xs: &List, tags: Span<Text> }
+struct M
+impl M =
+    def build(n: Int32, acc: &List) -> &List =
+        if n == 0 then acc else M.build(n - 1, &List.Cons { head = n, tail = acc })
+    def sum(xs: &List, acc: Int32) -> Int32 =
+        match xs with
+        | List.Nil -> acc
+        | List.Cons { head, tail } -> M.sum(tail, acc + head)
+    def two(a: Text, b: Text) -> Text = fmt("{}/{}", a, b)
+    def eat(a: Acct) -> Text = fmt("<{} {} {} {}>", a.id, a.name, M.sum(a.xs, 0), a.tags.len())
+    def join1(a: Acct, t: Text) -> Text = M.two(M.eat(a), t)
+    def with2(t: Text, a: Acct) -> Text = M.two(t, M.eat(a))
+    def lists(a: &List, b: &List) -> Int32 = M.sum(a, 0) * 100 + M.sum(b, 0)
+    def tags(t: Span<Text>, a: Acct) -> Text = M.two(M.eat(a), t[0])
+    def mk(n: Int32) -> Acct = Acct { id = n, name = fmt("acct{}", n), xs = M.build(n, &List.Nil), tags = Span<Text>.make(2, |i| fmt("tag{}", i)) }
+    def unused_all(a: Acct, t: Text, xs: &List, s: Span<Text>) -> Int32 = 7
+    def unused_some(a: Acct, t: Text, xs: &List, s: Span<Text>) -> Text = t
+    def pass_unused(a: Acct) -> Int32 = M.unused_all(a, a.name, a.xs, a.tags) + M.sum(a.xs, 0)
+    def pass_unused2(a: Acct) -> Text = M.unused_some(a, a.name, a.xs, a.tags)
+impl Acct =
+    def name_self(self) -> Text = M.with2(name, self)
+    def self_name(self) -> Text = M.join1(self, name)
+    def names(self) -> Text = M.two(name, name)
+    def xs_xs(self) -> Int32 = M.lists(xs, xs)
+    def xs_other(self, other: Acct) -> Int32 = M.lists(xs, other.xs) + M.lists(other.xs, xs)
+    def tags_self(self) -> Text = M.tags(tags, self)
+    def closure(self) -> Fn(Text) -> Text = |t| M.two(name, t).concat(tags[0])
+    def closure2(self) -> Fn(Text) -> Text = let f = |t: Text| M.two(name, t) in |t| f(t).concat(M.eat(self))
+    def renamed(self, to: Text) -> Acct = Acct { id = id, name = to, xs = xs, tags = tags.set(0, name) }
+    def chain(self) -> Text = self.renamed("x").renamed("y").name_self()
+    def id_only(self) -> Int32 = id
+    def cond(self) -> Text = if id > 1 then name else M.eat(self)
+    def cond2(self, c: Bool) -> Text = if c and M.sum(xs, 0) > 2 then name else "no"
+---
+show(M.mk(2).name_self())
+show(M.mk(2).self_name())
+show(M.mk(2).names())
+show(M.mk(2).xs_xs())
+show(M.mk(2).xs_other(M.mk(3)))
+show(M.mk(2).tags_self())
+show(M.mk(2).closure()("t"))
+show(M.mk(2).closure2()("t"))
+show(M.eat(M.mk(2).renamed(fmt("new{}", 1))))
+show(M.mk(2).chain())
+show(M.mk(2).id_only() + M.pass_unused(M.mk(3)))
+show(M.pass_unused2(M.mk(3)).concat(M.mk(1).cond()).concat(M.mk(2).cond()).concat(M.mk(3).cond2(true)).concat(M.mk(3).cond2(false)).concat(M.mk(1).cond2(true)))
+let a = M.mk(2) in show(fmt("{}{}{}{}{}{}", a.name_self(), a.self_name(), a.names(), a.xs_xs(), a.xs_other(a), a.tags_self()))
+let a = M.mk(2) in let f = a.closure() in let g = a.closure2() in show(fmt("{}{}{}{}{}", f("u"), g("v"), M.eat(a.renamed("z")), a.chain(), a.id_only()))
+let a = M.mk(2) in show(fmt("{}{}{}{}{}{}", M.pass_unused(a), M.pass_unused2(a), a.cond(), a.cond2(true), a.cond2(false), M.eat(a)))

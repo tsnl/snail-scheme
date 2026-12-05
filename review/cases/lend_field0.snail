@@ -1,0 +1,8 @@
+struct P { s: Text, n: Int32 }
+struct M
+impl M =
+    def noise(t: Text) -> Text =
+        let junk = Span<Text>.make(6, |i| fmt("zzzzzzzzzz{}", i)) in junk[5].concat(t)
+    def f(p: P) -> Text = M.noise(p.s)
+---
+show(M.f(P { s = fmt("abcdefghij{}", 1), n = 2 }))

@@ -1,0 +1,68 @@
+=== patterns_misc *
+enum List = Nil | Cons { head: Int32, tail: &List }
+struct Node { name: Text, kids: Arr<&List, 2>, rec: { a: Text, b: &List } }
+enum Val = Num { n: Int32 } | Str { s: Text } | Both { s: Text, xs: &List, t: Text } | Boxed { v: &Val }
+struct Q
+impl Q =
+    def build(n: Int32, acc: &List) -> &List =
+        if n == 0 then acc else Q.build(n - 1, &List.Cons { head = n, tail = acc })
+    def sum(xs: &List, acc: Int32) -> Int32 =
+        match xs with
+        | List.Nil -> acc
+        | List.Cons { head, tail } -> Q.sum(tail, acc + head)
+    def node(n: Int32) -> Node = Node { name = fmt("n{}", n), kids = [Q.build(n, &List.Nil), Q.build(n + 1, &List.Nil)], rec = { a = fmt("a{}", n), b = Q.build(2, &List.Nil) } }
+    def let_node(x: Node) -> Text = let Node { name, kids, rec } = x in fmt("{}{}{}{}", name, Q.sum(kids[0], 0) + Q.sum(kids[1], 0), rec.a, Q.sum(rec.b, 0))
+    def let_box(x: &Node) -> Text = let Node { name, kids, rec } = x in fmt("{}{}{}{}", name, Q.sum(kids[0], 0) + Q.sum(kids[1], 0), rec.a, Q.sum(rec.b, 0))
+    def let_some(x: &Node) -> Text = let Node { name, kids = _, rec = _ } = x in name
+    def let_rec(x: &Node) -> Text = let Node { name = _, kids = _, rec = { a, b } } = x in fmt("{}{}", a, Q.sum(b, 0))
+    def rebuild(x: &Node) -> &Node = match x with | Node { name, kids, rec } -> &Node { name = rec.a, kids = [kids[1], kids[0]], rec = { a = name, b = rec.b } }
+    def lit(xs: &List) -> &List =
+        match xs with
+        | List.Cons { head = 1, tail } -> &List.Cons { head = 100, tail = tail }
+        | List.Cons { head, tail = List.Cons { head = h2, tail } } -> &List.Cons { head = head + h2, tail = tail }
+        | List.Cons { head, tail } -> &List.Cons { head = head, tail = Q.lit(tail) }
+        | _ -> &List.Nil
+    def val(v: Val) -> Text =
+        match v with
+        | Val.Num { n } -> fmt("{}", n)
+        | Val.Str { s } -> s
+        | Val.Both { s, xs, t = _ } -> fmt("{}{}", s, Q.sum(xs, 0))
+        | Val.Boxed { v } -> Q.val(v.*)
+    def bval(v: &Val) -> &Val =
+        match v with
+        | Val.Num { n } -> &Val.Str { s = fmt("{}", n) }
+        | Val.Str { s } -> &Val.Both { s = s, xs = Q.build(2, &List.Nil), t = s }
+        | Val.Both { s, xs, t } -> &Val.Boxed { v = &Val.Both { s = t, xs = xs, t = s } }
+        | Val.Boxed { v } -> v
+    def times(n: Int32, v: &Val) -> &Val = if n == 0 then v else Q.times(n - 1, Q.bval(v))
+    def partial(v: Val) -> Text =
+        match v with
+        | Val.Both { s } -> s
+        | Val.Boxed -> "boxed"
+        | Val.Str -> "str"
+        | Val.Num -> "num"
+    def bpartial(v: &Val) -> Text =
+        match v with
+        | Val.Both { t } -> t
+        | Val.Boxed -> "boxed"
+        | Val.Str -> "str"
+        | Val.Num -> "num"
+    def both(n: Int32) -> Val = Val.Both { s = fmt("s{}", n), xs = Q.build(n, &List.Nil), t = fmt("t{}", n) }
+---
+show(Q.let_node(Q.node(1)))
+let x = Q.node(1) in show(Q.let_node(x).concat(Q.let_node(x)))
+show(Q.let_box(&Q.node(1)))
+let x = &Q.node(1) in show(Q.let_box(x).concat(Q.let_box(x)))
+show(Q.let_some(&Q.node(1)).concat(Q.let_rec(&Q.node(2))))
+let x = &Q.node(1) in show(Q.let_some(x).concat(Q.let_rec(x)).concat(Q.let_some(x)))
+show(Q.let_box(Q.rebuild(&Q.node(1))))
+let x = &Q.node(1) in show(Q.let_box(Q.rebuild(x)).concat(Q.let_box(Q.rebuild(Q.rebuild(x)))).concat(Q.let_box(x)))
+show(Q.sum(Q.lit(Q.build(1, &List.Nil)), 0) + Q.sum(Q.lit(&List.Cons { head = 2, tail = Q.build(3, &List.Nil) }), 0) + Q.sum(Q.lit(&List.Cons { head = 2, tail = &List.Nil }), 0))
+let xs = &List.Cons { head = 2, tail = Q.build(3, &List.Nil) } in show(Q.sum(Q.lit(xs), 0) + Q.sum(Q.lit(xs), 0) + Q.sum(xs, 0))
+show(Q.val(Val.Num { n = 1 }).concat(Q.val(Val.Str { s = fmt("s{}", 1) })).concat(Q.val(Q.both(3))).concat(Q.val(Val.Boxed { v = &Q.both(2) })))
+let v = Val.Boxed { v = &Q.both(2) } in show(Q.val(v).concat(Q.val(v)).concat(Q.partial(v)))
+show(Q.val(Q.times(1, &Val.Num { n = 5 }).*).concat(Q.val(Q.times(2, &Val.Num { n = 5 }).*)).concat(Q.val(Q.times(3, &Val.Num { n = 5 }).*)).concat(Q.val(Q.times(9, &Val.Num { n = 5 }).*)))
+let v = Q.times(2, &Val.Num { n = 5 }) in show(Q.val(Q.times(1, v).*).concat(Q.val(Q.times(2, v).*)).concat(Q.val(v.*)))
+show(Q.partial(Q.both(2)).concat(Q.partial(Val.Boxed { v = &Q.both(2) })).concat(Q.partial(Val.Str { s = fmt("s{}", 1) })).concat(Q.partial(Val.Num { n = 1 })))
+show(Q.bpartial(&Q.both(2)).concat(Q.bpartial(&Val.Boxed { v = &Q.both(2) })).concat(Q.bpartial(&Val.Str { s = fmt("s{}", 1) })).concat(Q.bpartial(&Val.Num { n = 1 })))
+let v = &Q.both(2) in let w = &Val.Boxed { v = v } in show(Q.bpartial(v).concat(Q.bpartial(w)).concat(Q.bpartial(v)).concat(Q.bpartial(w)))

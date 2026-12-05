@@ -1,0 +1,9 @@
+struct Acct { id: Int32, name: Text, tags: Span<Text> }
+struct M
+impl M =
+    def eat(a: Acct) -> Text = fmt("<{} {} {}>", a.id, a.name, a.tags[0])
+    def mk(n: Int32) -> Acct = Acct { id = n, name = fmt("acct{}", n), tags = Span<Text>.make(2, |i| fmt("tag{}", i)) }
+impl Acct =
+    def renamed(self, to: Text) -> Acct = Acct { id = id, name = to, tags = tags.set(0, name) }
+---
+show(M.eat(M.mk(2).renamed(fmt("new{}", 1))))

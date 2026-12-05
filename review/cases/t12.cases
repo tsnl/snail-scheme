@@ -1,0 +1,60 @@
+=== nullable_kinds *
+enum Rev = Full { b: &Text } | Empty
+derive(PartialEq, Eq)
+struct Marker
+struct Hold { o: Option<&Text>, r: Rev, n: Int32 }
+enum Tree = Leaf | Node { kids: Arr<Option<&Tree>, 2>, key: Int32 }
+struct N
+impl N =
+    def opt<T: Any>(x: T, some: Bool) -> Option<T> = if some then Option.Some { value = x } else Option.None
+    def get<T: Any>(o: Option<T>, other: T) -> T = match o with | Option.None -> other | Option.Some { value } -> value
+    def is_some<T: Any>(o: Option<T>) -> Bool = match o with | Option.Some -> true | _ -> false
+    def is_none<T: Any>(o: Option<T>) -> Bool = match o with | Option.None -> true | Option.Some { value = _ } -> false
+    def rev(r: Rev) -> Text = match r with | Rev.Full { b } -> b.* | Rev.Empty -> "empty"
+    def hold(h: Hold) -> Text = fmt("{}{}{}", N.get(h.o, &"none").*, N.rev(h.r), h.n)
+    def spans(n: USize) -> Span<Option<&Text>> = Span<Option<&Text>>.make(n, |i| if i % 2 == 0 then Option.Some { value = &fmt("s{}", i) } else Option.None)
+    def join(s: Span<Option<&Text>>, i: USize, acc: Text) -> Text =
+        if i == s.len() then acc else N.join(s, i + 1, acc.concat(N.get(s[i], &"-").*))
+    def grow(t: Option<&Tree>, key: Int32) -> Option<&Tree> =
+        match t with
+        | Option.None -> Option.Some { value = &Tree.Node { kids = [Option.None, Option.None], key = key } }
+        | Option.Some { value } ->
+            (match value with
+            | Tree.Leaf -> Option.None
+            | Tree.Node { kids, key = at } ->
+                if key < at then Option.Some { value = &Tree.Node { kids = [N.grow(kids[0], key), kids[1]], key = at } }
+                else Option.Some { value = &Tree.Node { kids = [kids[0], N.grow(kids[1], key)], key = at } })
+    def fill(n: Int32, t: Option<&Tree>) -> Option<&Tree> = if n == 0 then t else N.fill(n - 1, N.grow(t, (n * 37) % 101))
+    def keys(t: Option<&Tree>, acc: Int32) -> Int32 =
+        match t with
+        | Option.None -> acc
+        | Option.Some { value } ->
+            (match value with
+            | Tree.Leaf -> acc
+            | Tree.Node { kids, key } -> N.keys(kids[1], N.keys(kids[0], acc) * 3 % 1000003 + key))
+    def marker(some: Bool) -> Option<&Marker> = if some then Option.Some { value = &Marker {} } else Option.None
+    def arr(some: Bool) -> Option<&Arr<Text, 2>> = if some then Option.Some { value = &[fmt("a{}", 1), fmt("b{}", 2)] } else Option.None
+    def arr_join(o: Option<&Arr<Text, 2>>) -> Text = match o with | Option.None -> "none" | Option.Some { value } -> value[0].concat(value[1])
+    def cap(o: Option<&Text>) -> Fn() -> Text = || N.get(o, &"none").*
+---
+show(N.get(N.opt(&fmt("a{}", 1), true), &"x").*.concat(N.get(N.opt(&fmt("a{}", 1), false), &"x").*))
+show(N.get(N.opt(fmt("a{}", 1), true), "x").concat(N.get(N.opt(fmt("a{}", 1), false), "x")))
+show(N.get(N.opt(5, true), 6) + N.get(N.opt(5, false), 6))
+show(fmt("{}{}{}{}", N.is_some(N.opt(&fmt("a{}", 1), true)), N.is_some(N.opt(&fmt("a{}", 1), false)), N.is_none(N.opt(&fmt("a{}", 1), true)), N.is_none(N.opt(&fmt("a{}", 1), false))))
+let o = N.opt(&fmt("a{}", 1), true) in show(fmt("{}{}{}", N.is_some(o), N.is_none(o), N.get(o, &"x").*))
+show(N.rev(Rev.Full { b = &fmt("r{}", 1) }).concat(N.rev(Rev.Empty)))
+let r = Rev.Full { b = &fmt("r{}", 1) } in show(fmt("{}{}{}{}", r == r, r == Rev.Empty, Rev.Empty == Rev.Empty, r == Rev.Full { b = &fmt("r{}", 1) }))
+let a = Option.Some { value = &fmt("r{}", 1) } in let b: Option<&Text> = Option.None in show(fmt("{}{}{}{}", a == a, a == b, b == b, a == Option.Some { value = &fmt("r{}", 1) }))
+show(N.hold(Hold { o = Option.Some { value = &fmt("o{}", 1) }, r = Rev.Empty, n = 1 }).concat(N.hold(Hold { o = Option.None, r = Rev.Full { b = &fmt("r{}", 2) }, n = 2 })))
+let h = Hold { o = Option.Some { value = &fmt("o{}", 1) }, r = Rev.Full { b = &fmt("r{}", 2) }, n = 3 } in show(N.hold(h).concat(N.hold(h)))
+let bh = &Hold { o = Option.Some { value = &fmt("o{}", 1) }, r = Rev.Full { b = &fmt("r{}", 2) }, n = 3 } in show(N.hold(bh.*).concat(N.rev(bh.r)).concat(N.get(bh.o, &"x").*))
+show(N.join(N.spans(5), 0, ""))
+let s = N.spans(5) in show(N.join(s.set(1, Option.Some { value = &fmt("new{}", 1) }).set(0, Option.None), 0, "").concat(N.join(s, 0, "")))
+show(N.join(N.spans(5).set(1, Option.Some { value = &fmt("new{}", 1) }).set(0, Option.None).subspan(0, 3), 0, ""))
+show(N.keys(N.fill(100, Option.None), 0))
+let t = N.fill(50, Option.None) in show(N.keys(N.fill(50, t), 0) + N.keys(N.grow(t, 1000), 0) + N.keys(t, 0))
+show(fmt("{}{}", N.is_some(N.marker(true)), N.is_some(N.marker(false))))
+show(N.arr_join(N.arr(true)).concat(N.arr_join(N.arr(false))))
+let a = N.arr(true) in show(N.arr_join(a).concat(N.arr_join(a)))
+let f = N.cap(Option.Some { value = &fmt("c{}", 1) }) in let g = N.cap(Option.None) in show(f().concat(g()).concat(f()))
+let o = Option.Some { value = &fmt("c{}", 1) } in let f = N.cap(o) in show(f().concat(N.get(o, &"x").*))

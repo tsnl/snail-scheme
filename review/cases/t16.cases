@@ -1,0 +1,35 @@
+=== lend_tail_alternate *
+enum List = Nil | Cons { head: Int32, tail: &List }
+struct P { xs: &List, s: Text, a: Arr<Text, 2> }
+struct K
+impl K =
+    def build(n: Int32, acc: &List) -> &List =
+        if n == 0 then acc else K.build(n - 1, &List.Cons { head = n, tail = acc })
+    def len(xs: &List, acc: Int32) -> Int32 =
+        match xs with
+        | List.Nil -> acc
+        | List.Cons { head = _, tail } -> K.len(tail, acc + 1)
+    def alt(n: Int32, a: &List, b: &List, acc: Int32) -> Int32 =
+        if n == 0 then acc + K.len(a, 0) * 10 + K.len(b, 0) else K.alt(n - 1, b, a, acc + K.len(a, 0))
+    def alt_p(n: Int32, p: P, q: P, acc: USize) -> USize =
+        if n == 0 then acc + p.s.utf8().len() * 10 + q.a[1].utf8().len() else K.alt_p(n - 1, q, p, acc + p.a[0].utf8().len())
+    def alt_s(n: Int32, a: Span<Text>, b: Span<Text>, t: Text, acc: USize) -> USize =
+        if n == 0 then acc + a[0].utf8().len() * 10 + b.len() + t.utf8().len() else K.alt_s(n - 1, b, a, t, acc + a.len())
+    def p(n: Int32) -> P = P { xs = K.build(n, &List.Nil), s = fmt("s{}", n), a = [fmt("a{}", n), fmt("bb{}", n)] }
+    def mid(n: Int32, p: P, xs: &List) -> USize = K.alt_p(n, p, p, 0) + USize(K.alt(n, xs, xs, 0)) + USize(K.alt(n, p.xs, xs, 0))
+    def chain3(n: Int32, p: P) -> USize = if n == 0 then K.mid(3, p, p.xs) else K.chain2(n - 1, p) + p.s.utf8().len()
+    def chain2(n: Int32, p: P) -> USize = if n == 0 then K.mid(2, p, p.xs) else K.chain3(n - 1, p)
+    def spans(n: USize) -> Span<Text> = Span<Text>.make(n, |i| fmt("t{}", i))
+---
+let xs = K.build(3, &List.Nil) in let ys = K.build(2, &List.Nil) in show(K.alt(1000000, xs, ys, 0) + K.alt(1000001, xs, ys, 0) + K.len(xs, 0))
+show(K.alt(1000000, K.build(3, &List.Nil), K.build(2, &List.Nil), 0))
+let xs = K.build(3, &List.Nil) in show(K.alt(1000001, xs, K.build(2, &List.Nil), 0) + K.alt(1000000, K.build(2, &List.Nil), xs, 0))
+let xs = K.build(3, &List.Nil) in show(K.alt(1000001, xs, xs, 0))
+let p = K.p(1) in let q = K.p(22) in show(K.alt_p(1000000, p, q, 0) + K.alt_p(1000001, q, p, 0))
+show(K.alt_p(1000000, K.p(1), K.p(22), 0))
+let p = K.p(1) in show(K.alt_p(1000001, p, K.p(22), 0) + K.alt_p(1000000, K.p(22), p, 0) + K.alt_p(7, p, p, 0))
+let a = K.spans(2) in let b = K.spans(3) in let t = fmt("x{}", 1) in show(K.alt_s(1000000, a, b, t, 0) + K.alt_s(1000001, b, a, t, 0))
+show(K.alt_s(1000001, K.spans(2), K.spans(3), fmt("x{}", 1), 0))
+let a = K.spans(2) in show(K.alt_s(1000001, a, K.spans(3), fmt("x{}", 1), 0) + K.alt_s(1000001, a, a, "lit", 0))
+show(K.chain3(5, K.p(3)) + K.chain2(4, K.p(2)))
+let p = K.p(3) in show(K.chain3(5, p) + K.chain2(4, p) + K.mid(1, p, p.xs))

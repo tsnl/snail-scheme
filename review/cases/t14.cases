@@ -1,0 +1,12 @@
+=== text_of_span_alias *
+struct V
+impl V =
+    def own(b: Span<UInt8>) -> Text = let t = Text(b) in let c = b.set(0, 90) in fmt("{}{}", t, c[0])
+    def text(b: Span<UInt8>) -> Text = Text(b)
+    def noise(t: Text) -> Text = let junk = Span<Text>.make(6, |i| fmt("zzzzzzzzzz{}", i)) in junk[5].concat(t)
+    def lend(b: Span<UInt8>) -> Text = V.noise(Text(b))
+---
+let b = Span<UInt8>.make(3, |i| 65 + UInt8(i)) in let t = Text(b) in let c = b.set(0, 90) in show(fmt("{}{}", t, c[0]))
+show(V.own(Span<UInt8>.make(3, |i| 65 + UInt8(i))))
+show(V.text(Span<UInt8>.make(3, |i| 65 + UInt8(i))))
+show(V.lend(Span<UInt8>.make(11, |i| 65 + UInt8(i))))

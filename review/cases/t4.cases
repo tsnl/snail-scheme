@@ -1,0 +1,145 @@
+=== enum_cases_differ_in_size
+enum Shape = Dot | Circle { r: Int32 } | Rect { w: Int64, h: Int64, name: Text } | Poly { pts: Span<Int32>, next: &Shape }
+struct S
+impl S =
+    def area(s: &Shape) -> Int64 =
+        match s with
+        | Shape.Dot -> 0
+        | Shape.Circle { r } -> Int64(r * r * 3)
+        | Shape.Rect { w, h, name = _ } -> w * h
+        | Shape.Poly { pts, next } -> Int64(pts.len()) + S.area(next)
+    def grow(s: &Shape) -> &Shape =
+        match s with
+        | Shape.Dot -> &Shape.Circle { r = 1 }
+        | Shape.Circle { r } -> &Shape.Rect { w = Int64(r), h = 2, name = fmt("r{}", r) }
+        | Shape.Rect { w, h, name } -> &Shape.Poly { pts = Span<Int32>.make(USize(w), |i| Int32(i)), next = &Shape.Rect { w = h, h = w, name = name } }
+        | Shape.Poly { pts, next } -> if pts.len() > 2 then &Shape.Poly { pts = pts.subspan(1, 2), next = S.grow(next) } else next
+    def times(n: Int32, s: &Shape) -> &Shape = if n == 0 then s else S.times(n - 1, S.grow(s))
+    def name(s: &Shape) -> Text =
+        match s with
+        | Shape.Rect { name } -> name
+        | Shape.Poly { next } -> S.name(next)
+        | _ -> "none"
+---
+let d = &Shape.Dot in
+show(S.area(S.times(1, d)));
+show(S.area(S.times(2, d)));
+show(S.area(S.times(3, &Shape.Circle { r = 5 })));
+show(S.area(S.times(7, &Shape.Circle { r = 5 })));
+let k = S.times(2, &Shape.Circle { r = 5 }) in
+show(S.area(S.grow(k)) + S.area(S.grow(k)) + S.area(k));
+show(S.name(S.grow(k)).concat(S.name(k)));
+show(S.name(S.times(6, &Shape.Circle { r = 4 })))
+=== box_holds_closure_and_array
+enum Chain = End | Link { f: Fn(Int32) -> Int32, grid: Arr<Text, 2>, rest: &Chain }
+struct C
+impl C =
+    def build(n: Int32, acc: &Chain) -> &Chain =
+        if n == 0 then acc
+        else
+            let label = fmt("n{}", n) in
+            C.build(n - 1, &Chain.Link { f = |x| x + n + Int32(label.utf8().len()), grid = [label, fmt("m{}", n)], rest = acc })
+    def run(c: &Chain, x: Int32) -> Int32 =
+        match c with
+        | Chain.End -> x
+        | Chain.Link { f, grid = _, rest } -> C.run(rest, f(x))
+    def relabel(c: &Chain) -> &Chain =
+        match c with
+        | Chain.End -> &Chain.End
+        | Chain.Link { f, grid, rest } -> &Chain.Link { f = |x| f(x) * 2, grid = [grid[1], grid[0]], rest = C.relabel(rest) }
+    def labels(c: &Chain, acc: Text) -> Text =
+        match c with
+        | Chain.End -> acc
+        | Chain.Link { f = _, grid, rest } -> C.labels(rest, acc.concat(grid[0]))
+    def keepf(c: &Chain) -> Fn(Int32) -> Int32 =
+        match c with
+        | Chain.End -> |x| x
+        | Chain.Link { f, grid = _, rest = _ } -> f
+---
+let c = C.build(3, &Chain.End) in
+show(C.run(c, 0));
+show(C.run(C.relabel(c), 0));
+show(C.run(C.relabel(C.build(3, &Chain.End)), 0));
+show(C.labels(C.relabel(c), "").concat(C.labels(c, "")));
+show(C.labels(C.relabel(C.relabel(C.build(4, &Chain.End))), ""));
+show(C.keepf(c)(1) + C.keepf(C.build(2, &Chain.End))(1));
+show(C.run(c, 1))
+=== scrutinee_used_in_arm
+enum List = Nil | Cons { head: Int32, tail: &List }
+struct L
+impl L =
+    def build(n: Int32, acc: &List) -> &List =
+        if n == 0 then acc else L.build(n - 1, &List.Cons { head = n, tail = acc })
+    def sum(xs: &List, acc: Int32) -> Int32 =
+        match xs with
+        | List.Nil -> acc
+        | List.Cons { head, tail } -> L.sum(tail, acc + head)
+    def dup(xs: &List) -> &List =
+        match xs with
+        | List.Nil -> xs
+        | List.Cons { head, tail } -> &List.Cons { head = head + L.sum(xs, 0), tail = xs }
+    def dup2(xs: &List) -> &List =
+        match xs with
+        | List.Nil -> &List.Nil
+        | List.Cons { head, tail } -> &List.Cons { head = head, tail = &List.Cons { head = L.sum(tail, 0), tail = xs } }
+    def twice(xs: &List) -> &List =
+        match xs with
+        | List.Nil -> &List.Nil
+        | List.Cons { head, tail } ->
+            (match xs with
+            | List.Nil -> tail
+            | List.Cons { head = h, tail = t } -> &List.Cons { head = head + h, tail = &List.Cons { head = 1, tail = t } })
+    def self_tail(xs: &List) -> &List =
+        match xs with
+        | List.Nil -> &List.Nil
+        | List.Cons { head, tail } -> &List.Cons { head = head, tail = &List.Cons { head = head, tail = tail } }
+---
+let xs = L.build(4, &List.Nil) in
+show(L.sum(L.dup(xs), 0)); show(L.sum(L.dup(L.build(4, &List.Nil)), 0));
+show(L.sum(L.dup2(xs), 0)); show(L.sum(L.dup2(L.build(4, &List.Nil)), 0));
+show(L.sum(L.twice(xs), 0)); show(L.sum(L.twice(L.build(4, &List.Nil)), 0));
+show(L.sum(L.self_tail(xs), 0)); show(L.sum(L.self_tail(L.build(4, &List.Nil)), 0));
+show(L.sum(xs, 0))
+=== nullable_nested
+enum Opt = No | Yes { b: &Int32 }
+enum Rev = Full { b: &Opt } | Empty
+enum Deep = Zip | Zap { b: &Deep }
+struct Holder { a: Opt, r: Rev, d: Deep, n: Int32 }
+struct N
+impl N =
+    def depth(d: Deep, acc: Int32) -> Int32 =
+        match d with
+        | Deep.Zip -> acc
+        | Deep.Zap { b } -> N.depth(b.*, acc + 1)
+    def deep(n: Int32, acc: Deep) -> Deep = if n == 0 then acc else N.deep(n - 1, Deep.Zap { b = &acc })
+    def grow(d: Deep) -> Deep =
+        match d with
+        | Deep.Zip -> Deep.Zap { b = &Deep.Zip }
+        | Deep.Zap { b } -> Deep.Zap { b = &N.grow(b.*) }
+    def val(o: Opt) -> Int32 =
+        match o with
+        | Opt.No -> -1
+        | Opt.Yes { b } -> b.*
+    def rev(r: Rev) -> Int32 =
+        match r with
+        | Rev.Empty -> -2
+        | Rev.Full { b } -> N.val(b.*)
+    def hold(h: Holder) -> Int32 =
+        match h with
+        | Holder { a, r, d, n } -> N.val(a) + N.rev(r) + N.depth(d, 0) + n
+    def hold2(h: &Holder) -> &Holder =
+        match h with
+        | Holder { a, r, d, n } -> &Holder { a = Opt.No, r = Rev.Full { b = &a }, d = N.grow(d), n = n + N.rev(r) }
+---
+show(N.depth(N.deep(5, Deep.Zip), 0));
+show(N.depth(N.grow(N.deep(5, Deep.Zip)), 0));
+let d = N.deep(3, Deep.Zip) in
+show(N.depth(N.grow(d), 0) + N.depth(d, 0));
+show(N.val(Opt.Yes { b = &7 }) + N.val(Opt.No));
+show(N.rev(Rev.Full { b = &Opt.Yes { b = &7 } }) + N.rev(Rev.Empty) + N.rev(Rev.Full { b = &Opt.No }));
+let h = Holder { a = Opt.Yes { b = &1 }, r = Rev.Full { b = &Opt.Yes { b = &10 } }, d = d, n = 100 } in
+show(N.hold(h));
+let h2 = N.hold2(&h) in
+show(N.hold(h2.*) + N.hold(h));
+show(N.hold(N.hold2(N.hold2(&Holder { a = Opt.Yes { b = &1 }, r = Rev.Empty, d = Deep.Zip, n = 100 })).*));
+show(N.depth(N.deep(1000000, Deep.Zip), 0))

@@ -1,0 +1,14 @@
+=== prelude_text_eq *
+struct M
+impl M =
+    def same(a: Text, b: Text) -> Bool = a == b
+    def pat(a: Text) -> Int32 = match a with | "abcdefghij1" -> 1 | "x" -> 2 | _ -> 3
+---
+show(fmt("abcdefghij{}", 1) == fmt("abcdefghiJ{}", 1))
+show(M.same(fmt("abcdefghij{}", 1), fmt("abcdefghiJ{}", 1)))
+let t = fmt("abcdefghij{}", 1) in let u = fmt("abcdefghiJ{}", 1) in show(t == u)
+let t = fmt("abcdefghij{}", 1) in let u = fmt("abcdefghiJ{}", 1) in show(fmt("{}{}", t == u, t != u))
+show(M.pat(fmt("abcdefghij{}", 1)) + M.pat(fmt("abcdefghiJ{}", 1)) * 10)
+show(Option.Some { value = fmt("abcdefghij{}", 1) } == Option.Some { value = fmt("abcdefghiJ{}", 1) })
+show([fmt("abcdefghij{}", 1)] == [fmt("abcdefghiJ{}", 1)])
+show(&fmt("abcdefghij{}", 1) == &fmt("abcdefghiJ{}", 1))

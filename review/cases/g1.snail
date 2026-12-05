@@ -1,0 +1,24 @@
+enum List<T: Any> = Nil | Cons { head: T, tail: &List<T> }
+struct G
+impl G =
+    def build<T: Any>(n: Int32, x: T, acc: &List<T>) -> &List<T> =
+        if n == 0 then acc else G.build(n - 1, x, &List.Cons { head = x, tail = acc })
+    def len<T: Any>(xs: &List<T>, acc: Int32) -> Int32 =
+        match xs with
+        | List.Nil -> acc
+        | List.Cons { head = _, tail } -> G.len(tail, acc + 1)
+    def map<T: Any, U: Any>(xs: &List<T>, f: Fn(T) -> U) -> &List<U> =
+        match xs with
+        | List.Nil -> &List.Nil
+        | List.Cons { head, tail } -> &List.Cons { head = f(head), tail = G.map(tail, f) }
+    def pairs<T: Any>(xs: &List<T>) -> &List<Arr<T, 2>> =
+        match xs with
+        | List.Nil -> &List.Nil
+        | List.Cons { head, tail } -> &List.Cons { head = [head, head], tail = G.pairs(tail) }
+    def firsts<T: Any>(xs: &List<Arr<T, 2>>) -> &List<T> =
+        match xs with
+        | List.Nil -> &List.Nil
+        | List.Cons { head, tail } -> &List.Cons { head = head[0], tail = G.firsts(tail) }
+---
+show(G.len(G.map(G.build(10, 1, &List.Nil), |n: Int32| Int64(n)), 0));
+show(G.len(G.firsts(G.pairs(G.build(10, 1, &List.Nil))), 0))

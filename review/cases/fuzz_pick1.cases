@@ -1,0 +1,39 @@
+=== fuzz *
+enum List = Nil | Cons { head: Text, tail: &List }
+struct W { n: Int32, v: Span<Text>, t: Text }
+struct M
+impl M =
+    def mk(n: USize, tag: Int32) -> Span<Text> = Span<Text>.make(n, |i| fmt("{}s{}", tag, i))
+    def all(xs: Span<Text>, i: USize, acc: Text) -> Text = if i == xs.len() then acc else M.all(xs, i + 1, acc.concat(xs[i]))
+    def cat(a: Text, b: Text) -> Text = a.concat(b)
+    def idt(a: Text) -> Text = a
+    def ids(a: Span<Text>) -> Span<Text> = a
+    def pick(c: Bool, a: Span<Text>, b: Span<Text>) -> Span<Text> = if c then a else b
+    def pickt(c: Bool, a: Text, b: Text) -> Text = if c then b else a
+    def first(a: Span<Text>) -> Text = a[0]
+    def eqt(a: Text, b: Text) -> Bool = a.utf8().len() == b.utf8().len()
+    def w(v: Span<Text>, t: Text) -> W = W { n = 1, v = v, t = t }
+    def wv(w: W) -> Span<Text> = w.v
+    def wt(w: W) -> Text = w.t
+    def cons(h: Text, t: &List) -> &List = &List.Cons { head = h, tail = t }
+    def lcat(xs: &List, acc: Text) -> Text =
+        match xs with
+        | List.Nil -> acc
+        | List.Cons { head, tail } -> M.lcat(tail, acc.concat(head))
+    def lmap(xs: &List, x: Text) -> &List =
+        match xs with
+        | List.Nil -> &List.Nil
+        | List.Cons { head, tail } -> &List.Cons { head = head.concat(x), tail = M.lmap(tail, x) }
+    def ltail(xs: &List) -> &List =
+        match xs with
+        | List.Nil -> &List.Nil
+        | List.Cons { head = _, tail } -> tail
+---
+let t1 = fmt("a{}", 1) in let t2 = fmt("b{}", 2) in let s1 = M.mk(3, 1) in let s2 = M.mk(2, 2) in let l1 = M.cons(fmt("c{}", 3), M.cons(fmt("d{}", 4), &List.Nil)) in let w1 = M.w(M.mk(2, 3), fmt("w{}", 5)) in show(M.lcat(M.cons(M.first(s1), l1), ""))
+let t1 = fmt("a{}", 1) in let t2 = fmt("b{}", 2) in let s1 = M.mk(3, 1) in let s2 = M.mk(2, 2) in let l1 = M.cons(fmt("c{}", 3), M.cons(fmt("d{}", 4), &List.Nil)) in let w1 = M.w(M.mk(2, 3), fmt("w{}", 5)) in show(M.lcat(M.cons(M.lcat(&List.Cons { head = t1, tail = l1 }, M.first(s2)), &List.Cons { head = M.pickt(true, t2, t2), tail = l1 }), ""))
+let t1 = fmt("a{}", 1) in let t2 = fmt("b{}", 2) in let s1 = M.mk(3, 1) in let s2 = M.mk(2, 2) in let l1 = M.cons(fmt("c{}", 3), M.cons(fmt("d{}", 4), &List.Nil)) in let w1 = M.w(M.mk(2, 3), fmt("w{}", 5)) in show(M.first((let x1 = s2 in s2)))
+let t1 = fmt("a{}", 1) in let t2 = fmt("b{}", 2) in let s1 = M.mk(3, 1) in let s2 = M.mk(2, 2) in let l1 = M.cons(fmt("c{}", 3), M.cons(fmt("d{}", 4), &List.Nil)) in let w1 = M.w(M.mk(2, 3), fmt("w{}", 5)) in show(M.first(M.pick((M.eqt(t2, t1) or true), Span<Text>.make(2, |i| (match l1 with | List.Nil -> t1 | List.Cons { head = h1, tail = r2 } -> h1)), Span<Text>.make(2, |i| (let x3 = s1 in t1)))))
+let t1 = fmt("a{}", 1) in let t2 = fmt("b{}", 2) in let s1 = M.mk(3, 1) in let s2 = M.mk(2, 2) in let l1 = M.cons(fmt("c{}", 3), M.cons(fmt("d{}", 4), &List.Nil)) in let w1 = M.w(M.mk(2, 3), fmt("w{}", 5)) in show(M.lcat(M.cons(M.first((w1).v), l1), ""))
+let t1 = fmt("a{}", 1) in let t2 = fmt("b{}", 2) in let s1 = M.mk(3, 1) in let s2 = M.mk(2, 2) in let l1 = M.cons(fmt("c{}", 3), M.cons(fmt("d{}", 4), &List.Nil)) in let w1 = M.w(M.mk(2, 3), fmt("w{}", 5)) in show(M.first(Span<Text>.make(2, |i| t1)))
+let t1 = fmt("a{}", 1) in let t2 = fmt("b{}", 2) in let s1 = M.mk(3, 1) in let s2 = M.mk(2, 2) in let l1 = M.cons(fmt("c{}", 3), M.cons(fmt("d{}", 4), &List.Nil)) in let w1 = M.w(M.mk(2, 3), fmt("w{}", 5)) in show(M.first(M.wv(w1)))
+let t1 = fmt("a{}", 1) in let t2 = fmt("b{}", 2) in let s1 = M.mk(3, 1) in let s2 = M.mk(2, 2) in let l1 = M.cons(fmt("c{}", 3), M.cons(fmt("d{}", 4), &List.Nil)) in let w1 = M.w(M.mk(2, 3), fmt("w{}", 5)) in show(M.all((W { n = 1, v = (let x1 = s1 in s1), t = M.first(s2) }).v, 0, ""))

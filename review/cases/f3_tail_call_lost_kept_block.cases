@@ -1,0 +1,42 @@
+=== f3_kept_block_freed_after_tail_call *
+enum List<T: Any> = Nil | Cons { head: T, tail: &List<T> }
+enum Tree = Leaf | Node { left: &Tree, key: Int32, right: &Tree }
+struct G
+impl G =
+    def build(n: Int32, acc: &List<Int32>) -> &List<Int32> =
+        if n == 0 then acc else G.build(n - 1, &List.Cons { head = n, tail = acc })
+    def len<T: Any>(xs: &List<T>, acc: Int32) -> Int32 =
+        match xs with
+        | List.Nil -> acc
+        | List.Cons { head = _, tail } -> G.len(tail, acc + 1)
+    def widen(xs: &List<Int32>, acc: &List<Int64>) -> &List<Int64> =
+        match xs with
+        | List.Nil -> acc
+        | List.Cons { head, tail } -> G.widen(tail, &List.Cons { head = Int64(head), tail = acc })
+    def into_tree(xs: &List<Int32>, t: &Tree) -> &Tree =
+        match xs with
+        | List.Nil -> t
+        | List.Cons { head, tail } -> G.into_tree(tail, &Tree.Node { left = t, key = head, right = &Tree.Leaf })
+    def depth(t: &Tree, acc: Int32) -> Int32 =
+        match t with
+        | Tree.Leaf -> acc
+        | Tree.Node { left, key = _, right = _ } -> G.depth(left, acc + 1)
+    def odd(xs: &List<Int32>, acc: &Int32) -> Int32 =
+        match xs with
+        | List.Nil -> acc.*
+        | List.Cons { head, tail } -> G.odd(tail, &(acc.* + head % 2))
+    def map64(xs: &List<Int32>) -> &List<Int64> =
+        match xs with
+        | List.Nil -> &List.Nil
+        | List.Cons { head, tail } -> &List.Cons { head = Int64(head), tail = G.map64(tail) }
+    def map32(xs: &List<Int32>) -> &List<Int32> =
+        match xs with
+        | List.Nil -> &List.Nil
+        | List.Cons { head, tail } -> &List.Cons { head = head + 1, tail = G.map32(tail) }
+---
+show(G.len(G.widen(G.build(1000000, &List.Nil), &List.Nil), 0))
+show(G.depth(G.into_tree(G.build(1000000, &List.Nil), &Tree.Leaf), 0))
+show(G.odd(G.build(1000000, &List.Nil), &0))
+let xs = G.build(1000000, &List.Nil) in show(G.len(G.widen(xs, &List.Nil), 0) + G.len(xs, 0))
+show(G.len(G.map32(G.build(1000000, &List.Nil)), 0))
+show(G.len(G.map64(G.build(1000000, &List.Nil)), 0))

@@ -1,0 +1,147 @@
+=== reuse_if_branches
+enum List = Nil | Cons { head: Int32, tail: &List }
+struct L
+impl L =
+    def build(n: Int32, acc: &List) -> &List =
+        if n == 0 then acc else L.build(n - 1, &List.Cons { head = n, tail = acc })
+    def sum(xs: &List, acc: Int32) -> Int32 =
+        match xs with
+        | List.Nil -> acc
+        | List.Cons { head, tail } -> L.sum(tail, acc + head)
+    def evens(xs: &List) -> &List =
+        match xs with
+        | List.Nil -> &List.Nil
+        | List.Cons { head, tail } ->
+            if head % 2 == 0 then &List.Cons { head = head, tail = L.evens(tail) } else L.evens(tail)
+    def rev(xs: &List, acc: &List) -> &List =
+        match xs with
+        | List.Nil -> acc
+        | List.Cons { head, tail } ->
+            if head == 3 then L.rev(tail, acc) else L.rev(tail, &List.Cons { head = head, tail = acc })
+    def nested(xs: &List, a: Bool, b: Bool) -> &List =
+        match xs with
+        | List.Nil -> &List.Nil
+        | List.Cons { head, tail } ->
+            if a then (if b then &List.Cons { head = head + 1, tail = tail } else tail)
+            else (if b then tail else &List.Cons { head = head + 2, tail = &List.Cons { head = 7, tail = tail } })
+    def andor(xs: &List, a: Bool) -> Bool =
+        match xs with
+        | List.Nil -> a
+        | List.Cons { head, tail } ->
+            (a or L.sum(&List.Cons { head = head, tail = tail }, 0) > 3) and (a and L.sum(&List.Cons { head = 1, tail = &List.Nil }, 0) > 0)
+---
+let xs = L.build(10, &List.Nil) in
+show(L.sum(L.evens(xs), 0));
+show(L.sum(L.evens(L.build(10, &List.Nil)), 0));
+show(L.sum(L.rev(xs, &List.Nil), 0));
+show(L.sum(L.rev(L.build(10, &List.Nil), &List.Nil), 0));
+show(L.sum(L.nested(xs, true, true), 0));
+show(L.sum(L.nested(xs, true, false), 0));
+show(L.sum(L.nested(xs, false, true), 0));
+show(L.sum(L.nested(xs, false, false), 0));
+show(L.sum(L.nested(L.build(4, &List.Nil), true, true), 0));
+show(L.sum(L.nested(L.build(4, &List.Nil), true, false), 0));
+show(L.sum(L.nested(L.build(4, &List.Nil), false, true), 0));
+show(L.sum(L.nested(L.build(4, &List.Nil), false, false), 0));
+show(L.andor(xs, true)); show(L.andor(xs, false));
+show(L.andor(L.build(4, &List.Nil), true)); show(L.andor(L.build(4, &List.Nil), false));
+show(L.sum(xs, 0))
+=== reuse_two_boxes_one_arm
+enum List = Nil | Cons { head: Int32, tail: &List }
+struct L
+impl L =
+    def build(n: Int32, acc: &List) -> &List =
+        if n == 0 then acc else L.build(n - 1, &List.Cons { head = n, tail = acc })
+    def sum(xs: &List, acc: Int32) -> Int32 =
+        match xs with
+        | List.Nil -> acc
+        | List.Cons { head, tail } -> L.sum(tail, acc + head)
+    def zip(xs: &List, ys: &List) -> &List =
+        match xs with
+        | List.Nil -> &List.Nil
+        | List.Cons { head, tail } ->
+            (match ys with
+            | List.Nil -> &List.Cons { head = head, tail = tail }
+            | List.Cons { head = h2, tail = t2 } -> &List.Cons { head = head + h2, tail = L.zip(tail, t2) })
+    def zip1(xs: &List, ys: &List) -> &List =
+        match xs with
+        | List.Nil -> ys
+        | List.Cons { head, tail } ->
+            (match ys with
+            | List.Nil -> tail
+            | List.Cons { head = h2, tail = t2 } ->
+                if head > h2 then &List.Cons { head = head, tail = &List.Cons { head = h2, tail = L.zip1(tail, t2) } }
+                else if head == h2 then L.zip1(tail, t2)
+                else &List.Cons { head = h2, tail = L.zip1(tail, t2) })
+    def swap2(xs: &List) -> &List =
+        match xs with
+        | List.Nil -> &List.Nil
+        | List.Cons { head, tail } ->
+            (match tail with
+            | List.Nil -> &List.Cons { head = head, tail = &List.Nil }
+            | List.Cons { head = h2, tail = t2 } ->
+                &List.Cons { head = h2, tail = &List.Cons { head = head, tail = L.swap2(t2) } })
+---
+let xs = L.build(6, &List.Nil) in
+let ys = L.build(4, &List.Nil) in
+show(L.sum(L.zip(xs, ys), 0));
+show(L.sum(L.zip(ys, xs), 0));
+show(L.sum(L.zip(L.build(6, &List.Nil), L.build(4, &List.Nil)), 0));
+show(L.sum(L.zip(L.build(3, &List.Nil), L.build(4, &List.Nil)), 0));
+show(L.sum(L.zip(xs, L.build(4, &List.Nil)), 0));
+show(L.sum(L.zip(L.build(7, &List.Nil), xs), 0));
+show(L.sum(L.zip1(xs, ys), 0));
+show(L.sum(L.zip1(L.build(6, &List.Nil), L.build(4, &List.Nil)), 0));
+show(L.sum(L.zip1(L.build(4, &List.Nil), L.build(6, &List.Nil)), 0));
+show(L.sum(L.zip1(L.build(4, &List.Nil), L.build(4, &List.Nil)), 0));
+show(L.sum(L.zip1(xs, L.build(9, &List.Nil)), 0));
+show(L.sum(L.swap2(xs), 0));
+show(L.sum(L.swap2(L.build(7, &List.Nil)), 0));
+show(L.sum(L.swap2(L.build(1000000, &List.Nil)), 0));
+show(L.sum(xs, 0) + L.sum(ys, 0))
+=== reuse_other_type_same_size
+enum List = Nil | Cons { head: Int32, tail: &List }
+struct Two { a: Int32, b: Int32 }
+struct Wide { a: Int64 }
+struct Three { a: Int32, b: Int32, c: Int32 }
+struct L
+impl L =
+    def build(n: Int32, acc: &List) -> &List =
+        if n == 0 then acc else L.build(n - 1, &List.Cons { head = n, tail = acc })
+    def sum(xs: &List, acc: Int32) -> Int32 =
+        match xs with
+        | List.Nil -> acc
+        | List.Cons { head, tail } -> L.sum(tail, acc + head)
+    def three(xs: &List) -> &Three =
+        match xs with
+        | List.Nil -> &Three { a = 0, b = 0, c = 0 }
+        | List.Cons { head, tail } -> &Three { a = head, b = L.sum(tail, 0), c = 3 }
+    def wide(t: &Three) -> &Wide =
+        match t with
+        | Three { a, b, c } -> &Wide { a = Int64(a + b + c) }
+    def arr(t: &Three) -> &Arr<Int32, 2> =
+        match t with
+        | Three { a, b, c } -> &[a + b, c]
+    def unarr(t: &Three, k: &Arr<Int32, 2>) -> &Arr<Int32, 2> =
+        match t with
+        | Three { a, b, c } -> if a > 0 then &[a + b + k[0], c + k[1]] else k
+    def text(t: &Three) -> &Text =
+        match t with
+        | Three { a, b, c } -> &fmt("{}-{}-{}", a, b, c)
+    def float(t: &Two) -> &Float64 =
+        match t with
+        | Two { a, b } -> &(Float64(a) + Float64(b))
+---
+let t = L.three(L.build(5, &List.Nil)) in
+show(t.a + t.b + t.c);
+show(L.wide(t).a);
+show(L.wide(L.three(L.build(5, &List.Nil))).a);
+let s = L.arr(L.three(L.build(5, &List.Nil))).span() in
+show(s[0] + s[1] + Int32(s.len()));
+let u = L.unarr(L.three(L.build(5, &List.Nil)), &[1, 2]).span() in
+show(u[0] + u[1] + Int32(u.len()));
+let u2 = L.unarr(L.three(&List.Nil), &[1, 2]).span() in
+show(u2[0] + u2[1] + Int32(u2.len()));
+show(L.text(L.three(L.build(5, &List.Nil))).*);
+show(L.text(t).*);
+show(L.float(&Two { a = 1, b = 2 }).*)

@@ -1,0 +1,137 @@
+=== reuse_generic_sizes *
+enum List<T: Any> = Nil | Cons { head: T, tail: &List<T> }
+struct Big { a: Int64, b: Text, c: Int32 }
+struct G
+impl G =
+    def build<T: Any>(n: Int32, x: T, acc: &List<T>) -> &List<T> =
+        if n == 0 then acc else G.build(n - 1, x, &List.Cons { head = x, tail = acc })
+    def len<T: Any>(xs: &List<T>, acc: Int32) -> Int32 =
+        match xs with
+        | List.Nil -> acc
+        | List.Cons { head = _, tail } -> G.len(tail, acc + 1)
+    def map<T: Any, U: Any>(xs: &List<T>, f: Fn(T) -> U) -> &List<U> =
+        match xs with
+        | List.Nil -> &List.Nil
+        | List.Cons { head, tail } -> &List.Cons { head = f(head), tail = G.map(tail, f) }
+    def rev<T: Any>(xs: &List<T>, acc: &List<T>) -> &List<T> =
+        match xs with
+        | List.Nil -> acc
+        | List.Cons { head, tail } -> G.rev(tail, &List.Cons { head = head, tail = acc })
+    def sumt(xs: &List<Text>, acc: Text) -> Text =
+        match xs with
+        | List.Nil -> acc
+        | List.Cons { head, tail } -> G.sumt(tail, acc.concat(head))
+    def sumb(xs: &List<Big>, acc: Text) -> Text =
+        match xs with
+        | List.Nil -> acc
+        | List.Cons { head, tail } -> G.sumb(tail, fmt("{}{}{}{}", acc, head.a, head.b, head.c))
+    def pairs<T: Any>(xs: &List<T>) -> &List<Arr<T, 2>> =
+        match xs with
+        | List.Nil -> &List.Nil
+        | List.Cons { head, tail } -> &List.Cons { head = [head, head], tail = G.pairs(tail) }
+    def firsts<T: Any>(xs: &List<Arr<T, 2>>) -> &List<T> =
+        match xs with
+        | List.Nil -> &List.Nil
+        | List.Cons { head, tail } -> &List.Cons { head = head[0], tail = G.firsts(tail) }
+---
+show(G.sumt(G.map(G.build(3, 7, &List.Nil), |n: Int32| fmt("<{}>", n)), ""))
+show(G.len(G.map(G.build(3, fmt("t{}", 1), &List.Nil), |t: Text| t.utf8().len()), 0))
+show(G.sumb(G.map(G.build(3, fmt("t{}", 1), &List.Nil), |t: Text| Big { a = 5, b = t, c = 6 }), ""))
+show(G.sumt(G.map(G.map(G.build(3, fmt("t{}", 1), &List.Nil), |t: Text| Big { a = 5, b = t, c = 6 }), |b: Big| b.b), ""))
+show(G.sumt(G.rev(G.map(G.rev(G.build(3, fmt("t{}", 1), &List.Nil), &List.Nil), |t: Text| t.concat("x")), &List.Nil), ""))
+let xs = G.build(3, fmt("t{}", 1), &List.Nil) in show(G.sumt(G.map(xs, |t: Text| t.concat("x")), "").concat(G.sumt(G.rev(xs, &List.Nil), "")).concat(G.sumt(xs, "")))
+show(G.sumt(G.firsts(G.pairs(G.build(3, fmt("t{}", 1), &List.Nil))), ""))
+let ys = G.pairs(G.build(3, fmt("t{}", 1), &List.Nil)) in show(G.sumt(G.firsts(ys), "").concat(G.sumt(G.firsts(ys), "")))
+show(G.len(G.firsts(G.pairs(G.build(1000000, 1, &List.Nil))), 0))
+show(G.len(G.map(G.build(1000000, 1, &List.Nil), |n: Int32| Int64(n)), 0))
+=== reuse_placement *
+enum List = Nil | Cons { head: Int32, tail: &List }
+enum Tree = Leaf | Node { left: &Tree, key: Int32, right: &Tree }
+struct L
+impl L =
+    def build(n: Int32, acc: &List) -> &List =
+        if n == 0 then acc else L.build(n - 1, &List.Cons { head = n, tail = acc })
+    def sum(xs: &List, acc: Int32) -> Int32 =
+        match xs with
+        | List.Nil -> acc
+        | List.Cons { head, tail } -> L.sum(tail, acc + head)
+    def in_let(xs: &List) -> &List =
+        match xs with
+        | List.Nil -> &List.Nil
+        | List.Cons { head, tail } -> let a = &List.Cons { head = head, tail = tail } in let b = &List.Cons { head = 9, tail = a } in b
+    def in_let_unused(xs: &List) -> Int32 =
+        match xs with
+        | List.Nil -> 0
+        | List.Cons { head, tail } -> let a = &List.Cons { head = head, tail = tail } in head
+    def in_arg(xs: &List) -> Int32 =
+        match xs with
+        | List.Nil -> 0
+        | List.Cons { head, tail } -> L.sum(&List.Cons { head = head, tail = &List.Cons { head = 5, tail = tail } }, 0)
+    def in_closure(xs: &List) -> Fn(Int32) -> &List =
+        match xs with
+        | List.Nil -> |n| &List.Nil
+        | List.Cons { head, tail } -> |n| &List.Cons { head = head + n, tail = tail }
+    def in_scrutinee(xs: &List) -> Int32 =
+        match xs with
+        | List.Nil -> 0
+        | List.Cons { head, tail } ->
+            (match &List.Cons { head = head + 1, tail = tail } with
+            | List.Nil -> 1
+            | List.Cons { head = h, tail = t } -> h + L.sum(t, 0))
+    def arm_then_after(xs: &List, c: Bool) -> &List =
+        match xs with
+        | List.Nil -> &List.Nil
+        | List.Cons { head, tail } ->
+            let first = (match tail with
+                | List.Nil -> if c then &List.Cons { head = 1, tail = &List.Nil } else &List.Nil
+                | List.Cons { head = h, tail = t } -> if c then t else &List.Cons { head = h, tail = t }) in
+            &List.Cons { head = head, tail = first }
+    def inner_first(xs: &List, c: Bool) -> &List =
+        match xs with
+        | List.Nil -> &List.Nil
+        | List.Cons { head, tail } ->
+            (match tail with
+            | List.Nil -> &List.Nil
+            | List.Cons { head = h, tail = t } ->
+                if c then &List.Cons { head = h + head, tail = t } else &List.Cons { head = h, tail = &List.Cons { head = head, tail = &List.Cons { head = 0, tail = t } } })
+    def insert(tree: &Tree, key: Int32) -> &Tree =
+        match tree with
+        | Tree.Leaf -> &Tree.Node { left = &Tree.Leaf, key = key, right = &Tree.Leaf }
+        | Tree.Node { left, key = at, right } ->
+            if key < at then &Tree.Node { left = L.insert(left, key), key = at, right = right }
+            else if key > at then &Tree.Node { left = left, key = at, right = L.insert(right, key) }
+            else &Tree.Node { left = left, key = at, right = right }
+    def fill(n: Int32, tree: &Tree) -> &Tree = if n == 0 then tree else L.fill(n - 1, L.insert(tree, (n * 37) % 101))
+    def keys(tree: &Tree, acc: Int32) -> Int32 =
+        match tree with
+        | Tree.Leaf -> acc
+        | Tree.Node { left, key, right } -> L.keys(right, L.keys(left, acc) * 3 % 1000003 + key)
+    def rotate(tree: &Tree) -> &Tree =
+        match tree with
+        | Tree.Leaf -> &Tree.Leaf
+        | Tree.Node { left, key, right } ->
+            (match left with
+            | Tree.Leaf -> &Tree.Node { left = &Tree.Leaf, key = key, right = L.rotate(right) }
+            | Tree.Node { left = ll, key = lk, right = lr } ->
+                &Tree.Node { left = L.rotate(ll), key = lk, right = &Tree.Node { left = lr, key = key, right = L.rotate(right) } })
+---
+show(L.sum(L.in_let(L.build(3, &List.Nil)), 0))
+let xs = L.build(3, &List.Nil) in show(L.sum(L.in_let(xs), 0) + L.sum(xs, 0))
+show(L.in_let_unused(L.build(3, &List.Nil)))
+let xs = L.build(3, &List.Nil) in show(L.in_let_unused(xs) + L.sum(xs, 0))
+show(L.in_arg(L.build(3, &List.Nil)))
+let xs = L.build(3, &List.Nil) in show(L.in_arg(xs) + L.sum(xs, 0))
+show(L.sum(L.in_closure(L.build(3, &List.Nil))(5), 0))
+let xs = L.build(3, &List.Nil) in let f = L.in_closure(xs) in show(L.sum(f(5), 0) + L.sum(f(6), 0) + L.sum(xs, 0))
+show(L.in_scrutinee(L.build(3, &List.Nil)))
+let xs = L.build(3, &List.Nil) in show(L.in_scrutinee(xs) + L.sum(xs, 0))
+show(L.sum(L.arm_then_after(L.build(3, &List.Nil), true), 0) + L.sum(L.arm_then_after(L.build(3, &List.Nil), false), 0))
+show(L.sum(L.arm_then_after(L.build(1, &List.Nil), true), 0) + L.sum(L.arm_then_after(L.build(1, &List.Nil), false), 0))
+let xs = L.build(3, &List.Nil) in show(L.sum(L.arm_then_after(xs, true), 0) + L.sum(L.arm_then_after(xs, false), 0) + L.sum(xs, 0))
+show(L.sum(L.inner_first(L.build(3, &List.Nil), true), 0) + L.sum(L.inner_first(L.build(3, &List.Nil), false), 0))
+show(L.sum(L.inner_first(L.build(1, &List.Nil), true), 0) + L.sum(L.inner_first(L.build(1, &List.Nil), false), 0))
+let xs = L.build(3, &List.Nil) in show(L.sum(L.inner_first(xs, true), 0) + L.sum(L.inner_first(xs, false), 0) + L.sum(xs, 0))
+show(L.keys(L.fill(100, &Tree.Leaf), 0))
+let t = L.fill(50, &Tree.Leaf) in show(L.keys(L.fill(50, t), 0) + L.keys(L.insert(t, 1000), 0) + L.keys(t, 0))
+show(L.keys(L.rotate(L.fill(100, &Tree.Leaf)), 0))
+let t = L.fill(50, &Tree.Leaf) in show(L.keys(L.rotate(t), 0) + L.keys(L.rotate(L.rotate(t)), 0) + L.keys(t, 0))

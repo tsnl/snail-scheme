@@ -1,0 +1,16 @@
+=== f2_copied_span_mention *
+struct Pair { a: Span<Int32>, b: Span<Int32> }
+struct V
+impl V =
+    def ints(n: USize) -> Span<Int32> = Span<Int32>.make(n, |i| Int32(i) + 5)
+    def sum(v: Span<Int32>) -> Int32 = v[0] * 10 + v[1]
+    def pick(c: Bool, a: Span<Int32>, b: Span<Int32>) -> Span<Int32> = if c then a else b
+---
+let v = V.ints(2) in let k = |s: Span<Int32>| V.sum(s.set(0, 100)) in show(k(v) + V.sum(v))
+let v = V.ints(2) in show(V.sum((v).set(0, 100)) + V.sum(v))
+let v = V.ints(2) in show(V.sum((let w = v in w.set(0, 100))) + V.sum(v))
+let v = V.ints(2) in let c = true in show(V.sum((if c then v else v).set(0, 100)) + V.sum(v))
+let v = V.ints(2) in show(V.sum((match v with | w -> w.set(0, 100))) + V.sum(v))
+let v = V.ints(2) in let p = Pair { a = (v).set(0, 100), b = v } in show(V.sum(p.a) + V.sum(p.b))
+let v = V.ints(2) in show(V.sum(V.pick(true, (v).set(0, 100), (v).set(1, 200))) + V.sum(V.pick(false, (v).set(0, 100), (v).set(1, 200))))
+let v = V.ints(2) in show(V.sum(v.set(0, 100)) + V.sum(v))

@@ -1,0 +1,151 @@
+=== lend_orders_boxes
+enum List = Nil | Cons { head: Int32, tail: &List }
+struct P { xs: &List, ys: &List }
+struct L
+impl L =
+    def build(n: Int32, acc: &List) -> &List =
+        if n == 0 then acc else L.build(n - 1, &List.Cons { head = n, tail = acc })
+    def sum(xs: &List, acc: Int32) -> Int32 =
+        match xs with
+        | List.Nil -> acc
+        | List.Cons { head, tail } -> L.sum(tail, acc + head)
+    def map(xs: &List) -> &List =
+        match xs with
+        | List.Nil -> &List.Nil
+        | List.Cons { head, tail } -> &List.Cons { head = head * 10, tail = L.map(tail) }
+    def two(a: &List, b: &List) -> Int32 = L.sum(L.map(a), 0) * 1000 + L.sum(L.map(b), 0)
+    def three(a: &List, b: &List, c: &List) -> Int32 = L.two(a, b) + L.sum(L.map(c), 7)
+    def id(a: &List) -> &List = a
+    def fst(a: &List, b: &List) -> &List = a
+    def snd(a: &List, b: &List) -> &List = b
+    def mix(a: &List, n: Int32, b: &List) -> Int32 = L.sum(a, n) + L.sum(L.map(b), 0)
+---
+let xs = L.build(3, &List.Nil) in
+show(L.two(xs, xs));
+show(L.two(L.map(xs), xs));
+show(L.two(xs, L.map(xs)));
+show(L.two(L.id(xs), xs));
+show(L.two(xs, L.id(xs)));
+show(L.three(xs, xs, xs));
+show(L.three(xs, L.map(xs), xs));
+show(L.three(L.id(xs), xs, L.id(xs)));
+show(L.three(L.fst(xs, xs), L.snd(xs, xs), xs));
+show(L.mix(xs, L.sum(xs, 0), xs));
+show(L.mix(xs, L.sum(L.map(xs), 0), L.map(xs)));
+let ys = L.build(2, &List.Nil) in
+show(L.two(ys, ys));
+let zs = L.build(2, &List.Nil) in
+show(L.two(L.map(zs), zs));
+let ws = L.build(2, &List.Nil) in
+show(L.two(ws, L.map(ws)));
+let vs = L.build(2, &List.Nil) in
+show(L.three(vs, vs, vs));
+let us = L.build(2, &List.Nil) in
+show(L.three(L.id(us), L.fst(us, us), L.snd(us, us)));
+let ts = L.build(2, &List.Nil) in
+show(L.mix(ts, L.sum(ts, 0), ts));
+let p = P { xs = L.build(2, &List.Nil), ys = L.build(3, &List.Nil) } in
+show(L.two(p.xs, p.ys));
+let q = P { xs = L.build(2, &List.Nil), ys = L.build(3, &List.Nil) } in
+show(L.three(q.xs, q.xs, q.ys) + L.two(q.ys, q.xs));
+show(L.sum(xs, 0))
+=== lend_orders_text_struct
+struct P { s: Text, t: Text, n: Int32 }
+struct M
+impl M =
+    def join(a: Text, b: Text) -> Text = a.concat("+").concat(b)
+    def eat(a: Text) -> USize = a.utf8().len()
+    def both(p: P, q: P) -> Text = M.join(p.s, q.t).concat(M.join(q.s, p.t))
+    def both2(p: P, s: Text) -> Text = M.join(p.s, s).concat(p.t)
+    def self_twice(p: P) -> Text = M.both(p, p)
+    def part_and_whole(p: P) -> Text = M.both2(p, p.t)
+    def whole_and_part(p: P) -> Text = M.both2(p, p.s)
+    def part_then_whole(p: P) -> Text = M.join(p.s, M.both2(p, p.s))
+    def part_then_whole2(p: P) -> Text = M.join(p.t, M.both2(p, p.t))
+    def mk(n: Int32) -> P = P { s = fmt("s{}", n), t = fmt("t{}", n), n = n }
+    def bytes(a: Span<UInt8>, b: Text) -> USize = a.len() + M.eat(b)
+    def bytes2(b: Text, a: Span<UInt8>) -> UInt8 = let n = M.eat(b) in a[0] + UInt8(n)
+---
+show(M.self_twice(M.mk(1)));
+show(M.part_and_whole(M.mk(2)));
+show(M.whole_and_part(M.mk(3)));
+show(M.part_then_whole(M.mk(4)));
+show(M.part_then_whole2(M.mk(5)));
+let p = M.mk(6) in
+show(M.both(p, p)); show(M.both2(p, p.s)); show(M.join(p.s, p.s)); show(M.join(p.t, M.join(p.s, p.t)));
+let t = fmt("abc{}", 1) in
+show(M.bytes(t.utf8(), t));
+let u = fmt("abc{}", 2) in
+show(M.bytes2(u, u.utf8()));
+let w = fmt("abc{}", 3) in
+show(M.join(w, w)); 
+let x = fmt("abc{}", 4) in
+show(M.join(x, M.join(x, x)));
+let y = fmt("abc{}", 5) in
+show(M.join(M.join(y, y), y));
+let z = fmt("abc{}", 6) in
+show(M.join(M.join(z, z), M.join(z, z)))
+=== lend_closures
+enum List = Nil | Cons { head: Int32, tail: &List }
+struct L
+impl L =
+    def build(n: Int32, acc: &List) -> &List =
+        if n == 0 then acc else L.build(n - 1, &List.Cons { head = n, tail = acc })
+    def sum(xs: &List, acc: Int32) -> Int32 =
+        match xs with
+        | List.Nil -> acc
+        | List.Cons { head, tail } -> L.sum(tail, acc + head)
+    def map(xs: &List, f: Fn(Int32) -> Int32) -> &List =
+        match xs with
+        | List.Nil -> &List.Nil
+        | List.Cons { head, tail } -> &List.Cons { head = f(head), tail = L.map(tail, f) }
+    def adder(xs: &List) -> Fn(Int32) -> Int32 = |x| x + L.sum(xs, 0)
+    def adder2(xs: &List, ys: &List) -> Fn(Int32) -> Int32 = let n = L.sum(ys, 0) in |x| x + L.sum(xs, n)
+    def use(xs: &List) -> Int32 = let f = L.adder(xs) in f(1) + L.sum(xs, 0) + f(2)
+    def use2(xs: &List) -> Int32 = L.sum(L.map(xs, L.adder(xs)), 0) + L.sum(L.map(xs, |x| x + L.sum(xs, 0)), 0)
+    def use3(xs: &List) -> Int32 = L.sum(L.map(xs, L.adder2(xs, xs)), 0)
+    def apply(f: Fn(&List) -> Int32, xs: &List) -> Int32 = f(xs) + f(xs)
+    def call_through(xs: &List) -> Int32 = L.apply(|ys| L.sum(ys, 0) + L.sum(xs, 0), xs)
+---
+show(L.use(L.build(3, &List.Nil)));
+show(L.use2(L.build(3, &List.Nil)));
+show(L.use3(L.build(3, &List.Nil)));
+show(L.call_through(L.build(3, &List.Nil)));
+let xs = L.build(3, &List.Nil) in
+show(L.use(xs) + L.use2(xs) + L.use3(xs) + L.call_through(xs));
+let f = L.adder(xs) in let g = L.adder2(xs, xs) in
+show(f(1) + g(2) + L.sum(L.map(xs, f), 0) + L.sum(L.map(L.map(xs, g), f), 0))
+=== lend_traits_generic
+enum List<T: Any> = Nil | Cons { head: T, tail: &List<T> }
+trait Size =
+    def size(self) -> Int32
+    def twice(self) -> Int32 = self.size() + self.size()
+impl Int32: Size =
+    def size(self) -> Int32 = self
+impl Text: Size =
+    def size(self) -> Int32 = Int32(self.utf8().len())
+for<T: Size>
+impl &List<T>: Size =
+    def size(self) -> Int32 =
+        match self with
+        | List.Nil -> 0
+        | List.Cons { head, tail } -> head.size() + tail.size()
+struct G
+impl G =
+    def cons<T: Any>(x: T, xs: &List<T>) -> &List<T> = &List.Cons { head = x, tail = xs }
+    def pair<T: Size>(a: T, b: T) -> Int32 = a.twice() * 100 + b.size()
+    def dup<T: Size>(a: T) -> Int32 = G.pair(a, a) + a.size()
+    def map<T: Any, U: Any>(xs: &List<T>, f: Fn(T) -> U) -> &List<U> =
+        match xs with
+        | List.Nil -> &List.Nil
+        | List.Cons { head, tail } -> &List.Cons { head = f(head), tail = G.map(tail, f) }
+---
+let a = G.cons(fmt("ab{}", 1), G.cons(fmt("cde{}", 2), &List.Nil)) in
+show(a.size()); show(a.twice()); show(G.dup(a)); show(G.pair(a, a));
+show(G.dup(G.cons(fmt("ab{}", 1), &List.Nil)));
+show(G.dup(fmt("xyz{}", 1)));
+show(G.map(a, |t: Text| t.size()).twice());
+show(G.map(G.map(a, |t: Text| t.concat("!")), |t: Text| t.size()).size());
+show(G.map(G.cons(fmt("ab{}", 1), &List.Nil), |t: Text| t.concat("!")).size());
+show(G.map(G.cons(1, G.cons(2, &List.Nil)), |n: Int32| fmt("{}{}", n, n)).size());
+show(G.map(G.cons(1, G.cons(2, &List.Nil)), |n: Int32| Int64(n)).twice() + a.size())

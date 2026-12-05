@@ -1,0 +1,7 @@
+struct M
+impl M =
+    def noise(t: Span<UInt8>) -> Text =
+        let junk = Span<Text>.make(6, |i| fmt("zzzzzzzzzz{}", i)) in fmt("{}:{}", junk[5], t[0])
+    def f(t: Text) -> Text = M.noise(t.utf8())
+---
+show(M.f(fmt("abcdefghij{}", 1)))

@@ -1,0 +1,153 @@
+=== set_in_structs_arrays_boxes
+struct S { v: Span<Text>, n: Int32 }
+struct R { n: Int32, v: Span<Text> }
+enum E = None | Some { v: Span<Text> }
+struct V
+impl V =
+    def texts(n: USize) -> Span<Text> = Span<Text>.make(n, |i| fmt("s{}", i))
+    def all(xs: Span<Text>, i: USize, acc: Text) -> Text =
+        if i == xs.len() then acc else V.all(xs, i + 1, acc.concat(xs[i]))
+    def s_set(s: S) -> Text = V.all(s.v.set(0, "A"), 0, "").concat(V.all(s.v, 0, ""))
+    def s_set_last(s: S) -> Text = V.all(s.v.set(0, "A"), 0, "")
+    def r_set(r: R) -> Text = V.all(r.v.set(0, "A"), 0, "").concat(V.all(r.v, 0, ""))
+    def r_set_last(r: R) -> Text = V.all(r.v.set(0, "A"), 0, "")
+    def s_pat(s: S) -> Text = match s with | S { v, n } -> V.all(v.set(USize(n), "B"), 0, "")
+    def s_pat_keep(s: S) -> Text = match s with | S { v, n } -> V.all(v.set(USize(n), "B"), 0, "").concat(V.all(s.v, 0, ""))
+    def s_let(s: S) -> Text = let v = s.v in let w = v.set(1, "C") in V.all(w, 0, "").concat(V.all(v, 0, "")).concat(V.all(s.v, 0, ""))
+    def s_let2(s: S) -> Text = let v = s.v in V.all(v.set(1, "C"), 0, "").concat(V.all(s.v, 0, ""))
+    def e_pat(e: E) -> Text = match e with | E.None -> "none" | E.Some { v } -> V.all(v.set(0, "D"), 0, "")
+    def e_pat2(e: E) -> Text = (match e with | E.None -> "none" | E.Some { v } -> V.all(v.set(0, "D"), 0, "")).concat(match e with | E.None -> "none" | E.Some { v } -> V.all(v, 0, ""))
+    def b_set(b: &Span<Text>) -> Text = V.all(b.*.set(0, "E"), 0, "").concat(V.all(b.*, 0, ""))
+    def b_let(b: &Span<Text>) -> Text = let v = b.* in V.all(v.set(0, "E"), 0, "").concat(V.all(b.*, 0, ""))
+    def b_last(b: &Span<Text>) -> Text = let v = b.* in V.all(v.set(0, "E"), 0, "")
+    def bs_pat(b: &S) -> Text = match b with | S { v, n } -> V.all(v.set(USize(n), "F"), 0, "")
+    def arr(a: Arr<Span<Text>, 2>) -> Text = V.all(a[0].set(0, "G"), 0, "").concat(V.all(a[0], 0, "")).concat(V.all(a[1].set(1, "H"), 0, ""))
+    def arr_let(a: Arr<Span<Text>, 2>) -> Text = let x = a[0] in let y = a[1] in V.all(x.set(0, "G"), 0, "").concat(V.all(y.set(1, "H"), 0, "")).concat(V.all(a[0], 0, ""))
+    def nest(vv: Span<Span<Text>>) -> Text = let w = vv.set(0, vv[1].set(0, "I")) in V.all(w[0], 0, "").concat(V.all(w[1], 0, "")).concat(V.all(vv[0], 0, ""))
+    def nest2(vv: Span<Span<Text>>) -> Text = let w = vv.set(0, vv[0].set(0, "I")) in V.all(w[0], 0, "").concat(V.all(w[1], 0, ""))
+---
+show(V.s_set(S { v = V.texts(2), n = 1 })); show(V.s_set_last(S { v = V.texts(2), n = 1 }));
+show(V.r_set(R { v = V.texts(2), n = 1 })); show(V.r_set_last(R { v = V.texts(2), n = 1 }));
+show(V.s_pat(S { v = V.texts(2), n = 1 })); show(V.s_pat_keep(S { v = V.texts(2), n = 1 }));
+show(V.s_let(S { v = V.texts(2), n = 1 })); show(V.s_let2(S { v = V.texts(2), n = 1 }));
+show(V.e_pat(E.Some { v = V.texts(2) })); show(V.e_pat2(E.Some { v = V.texts(2) })); show(V.e_pat(E.None));
+show(V.b_set(&V.texts(2))); show(V.b_let(&V.texts(2))); show(V.b_last(&V.texts(2)));
+show(V.bs_pat(&S { v = V.texts(2), n = 1 }));
+let shared = &S { v = V.texts(2), n = 1 } in show(V.bs_pat(shared).concat(V.bs_pat(shared)));
+let s = S { v = V.texts(2), n = 1 } in show(V.s_set(s).concat(V.s_pat(s)).concat(V.s_let(s)).concat(V.s_pat_keep(s)));
+let t = V.texts(2) in show(V.arr([t, t])); show(V.arr_let([t, t])); show(V.arr([V.texts(2), V.texts(3)])); show(V.arr_let([V.texts(2), V.texts(3)]));
+show(V.nest(Span<Span<Text>>.make(2, |i| V.texts(i + 1)))); show(V.nest2(Span<Span<Text>>.make(2, |i| V.texts(i + 1))));
+let tt = V.texts(2) in show(V.nest(Span<Span<Text>>.make(2, |i| tt)).concat(V.nest2(Span<Span<Text>>.make(2, |i| tt))).concat(V.all(tt, 0, "")))
+=== set_calls_and_tail_calls
+struct V
+impl V =
+    def texts(n: USize) -> Span<Text> = Span<Text>.make(n, |i| fmt("s{}", i))
+    def all(xs: Span<Text>, i: USize, acc: Text) -> Text =
+        if i == xs.len() then acc else V.all(xs, i + 1, acc.concat(xs[i]))
+    def id(v: Span<Text>) -> Span<Text> = v
+    def set0(v: Span<Text>, x: Text) -> Span<Text> = v.set(0, x)
+    def through(v: Span<Text>) -> Span<Text> = V.set0(V.id(v), "T")
+    def through2(v: Span<Text>) -> Span<Text> = V.set0(V.set0(v, "a"), "b")
+    def keep(v: Span<Text>) -> Text = let w = V.set0(v, "K") in V.all(w, 0, "").concat(V.all(v, 0, ""))
+    def swap(n: Int32, a: Span<Text>, b: Span<Text>) -> Text =
+        if n == 0 then V.all(a, 0, "").concat("|").concat(V.all(b, 0, ""))
+        else V.swap(n - 1, b.set(0, fmt("b{}", n)), a.set(1, fmt("a{}", n)))
+    def swap_keep(n: Int32, a: Span<Text>, b: Span<Text>) -> Text =
+        if n == 0 then V.all(a, 0, "").concat("|").concat(V.all(b, 0, ""))
+        else V.swap_keep(n - 1, b, a.set(1, fmt("a{}", n)))
+    def rot(n: Int32, a: Span<Text>, b: Span<Text>, c: Span<Text>) -> Text =
+        if n == 0 then V.all(a, 0, "").concat("|").concat(V.all(b, 0, "")).concat("|").concat(V.all(c, 0, ""))
+        else V.rot(n - 1, c.set(0, fmt("{}", n)), a, b.set(1, a[0]))
+    def same_twice(n: Int32, a: Span<Text>, b: Span<Text>) -> Text =
+        if n == 0 then V.all(a, 0, "").concat("|").concat(V.all(b, 0, ""))
+        else V.same_twice(n - 1, a.set(0, fmt("x{}", n)), a.set(1, fmt("y{}", n)))
+    def other(n: Int32, k: Int64, a: Span<Text>) -> Text =
+        if n == 0 then V.all(a, 0, "") else V.other2(a.set(0, fmt("o{}", n)), n - 1, k)
+    def other2(a: Span<Text>, n: Int32, k: Int64) -> Text =
+        if n == 0 then V.all(a, 0, "") else V.other(n - 1, k, a.set(1, fmt("p{}", n)))
+---
+show(V.all(V.through(V.texts(2)), 0, "")); show(V.all(V.through2(V.texts(2)), 0, ""));
+let v = V.texts(2) in show(V.all(V.through(v), 0, "").concat(V.all(V.through2(v), 0, "")).concat(V.keep(v)).concat(V.all(v, 0, "")));
+show(V.keep(V.texts(2)));
+show(V.swap(3, V.texts(2), V.texts(3))); show(V.swap(4, V.texts(2), V.texts(3)));
+let a = V.texts(2) in show(V.swap(3, a, a).concat(V.swap(4, a, V.texts(2))).concat(V.all(a, 0, "")));
+show(V.swap_keep(3, V.texts(2), V.texts(3)));
+let b = V.texts(2) in show(V.swap_keep(4, b, b).concat(V.all(b, 0, "")));
+show(V.rot(5, V.texts(2), V.texts(2), V.texts(2)));
+let c = V.texts(2) in show(V.rot(5, c, c, c).concat(V.all(c, 0, "")));
+show(V.same_twice(3, V.texts(2), V.texts(2)));
+show(V.other(5, 9, V.texts(2)));
+let d = V.texts(2) in show(V.other(5, 9, d).concat(V.all(d, 0, "")))
+=== set_closures_views
+struct V
+impl V =
+    def texts(n: USize) -> Span<Text> = Span<Text>.make(n, |i| fmt("s{}", i))
+    def all(xs: Span<Text>, i: USize, acc: Text) -> Text =
+        if i == xs.len() then acc else V.all(xs, i + 1, acc.concat(xs[i]))
+    def bytes(t: Text) -> Text =
+        let b = t.utf8() in
+        let c = b.set(0, 88) in
+        match Text.try_from_utf8(c) with
+        | Option.None -> "bad"
+        | Option.Some { value } -> value.concat(t)
+    def bytes_last(t: Text) -> Text =
+        match Text.try_from_utf8(t.utf8().set(0, 88)) with
+        | Option.None -> "bad"
+        | Option.Some { value } -> value
+    def bytes_own(t: Text) -> Text =
+        let b = t.utf8() in
+        match Text.try_from_utf8(b.set(0, 88)) with
+        | Option.None -> "bad"
+        | Option.Some { value } -> value
+    def apply(f: Fn(Span<Text>) -> Span<Text>, v: Span<Text>) -> Text = V.all(f(v), 0, "").concat(V.all(f(v), 0, ""))
+    def apply1(f: Fn(Span<Text>) -> Span<Text>, v: Span<Text>) -> Text = V.all(f(v), 0, "")
+---
+show(V.bytes(fmt("abc{}", 1))); show(V.bytes("lit")); show(V.bytes_last(fmt("abc{}", 2))); show(V.bytes_last("lit"));
+show(V.bytes_own(fmt("abc{}", 3))); show(V.bytes_own("lit"));
+let t = fmt("abc{}", 4) in show(V.bytes(t).concat(V.bytes_last(t)).concat(V.bytes_own(t)).concat(t));
+let v = V.texts(3) in
+let f = |i: USize| V.all(v.set(i, "c"), 0, "") in
+show(f(0).concat(f(1)).concat(V.all(v, 0, "")));
+let g = |s: Span<Text>| s.set(0, "g") in
+show(V.apply(g, v).concat(V.apply1(g, V.texts(2))).concat(V.apply1(|s| s.set(1, "h").set(0, "i"), v)).concat(V.all(v, 0, "")));
+let w = V.texts(2) in
+let h = || w.set(0, "once") in
+show(V.all(h(), 0, "").concat(V.all(h(), 0, "")));
+let sub = v.subspan(1, 2) in
+show(V.all(sub.set(0, "S"), 0, "").concat(V.all(v, 0, "")));
+let sub2 = V.texts(4).subspan(1, 3) in
+let sub3 = sub2.subspan(1, 2) in
+show(V.all(sub3.set(1, "Z"), 0, "").concat(V.all(sub2, 0, "")));
+show(V.all(V.texts(4).subspan(1, 3).subspan(1, 2).set(1, "Z"), 0, ""));
+show(V.all(V.texts(4).subspan(1, 3).set(2, "Y").subspan(1, 2).set(0, "Z"), 0, ""))
+=== set_edges
+struct V
+impl V =
+    def ints(n: USize) -> Span<Int32> = Span<Int32>.make(n, |i| Int32(i))
+    def sum(xs: Span<Int32>, i: USize, acc: Int32) -> Int32 =
+        if i == xs.len() then acc else V.sum(xs, i + 1, acc * 10 + xs[i])
+    def units(n: USize) -> Span<Unit> = Span<Unit>.make(n, |i| ())
+---
+show(V.sum(V.ints(3).set(2, 7), 0, 0));
+let arr = [1, 2, 3] in let s = arr.span() in show(V.sum(s.set(0, 9), 0, 0) + V.sum(s, 0, 0) + arr[0]);
+let boxed = &[1, 2, 3] in let s2 = boxed.span() in show(V.sum(s2.set(0, 9), 0, 0) + V.sum(boxed.span(), 0, 0) + boxed[0]);
+let boxed2 = &[1, 2, 3] in show(V.sum(boxed2.span().set(0, 9), 0, 0));
+let boxed3 = &[1, 2, 3] in show(V.sum(boxed3.span().set(0, 9), 0, 0) + boxed3[0]);
+show(V.units(3).set(1, ()).len());
+show(V.sum(V.ints(1).set(0, 5).set(0, 6), 0, 0))
+=== set_out_of_range_owned
+struct V
+---
+show(Span<Int32>.make(2, |i| 0).set(2, 1)[0])
+=== set_out_of_range_shared
+struct V
+---
+let v = Span<Text>.make(2, |i| fmt("s{}", i)) in show(v.set(2, "x")[0].concat(v[0]))
+=== set_empty
+struct V
+---
+show(Span<Int32>.make(0, |i| 0).set(0, 1).len())
+=== set_empty_subspan
+struct V
+---
+let v = Span<Text>.make(2, |i| fmt("s{}", i)) in show(v.subspan(2, 0).set(0, "x").len())

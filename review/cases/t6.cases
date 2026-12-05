@@ -1,0 +1,131 @@
+=== lend_traits_generic
+enum List<T: Any> = Nil | Cons { head: T, tail: &List<T> }
+trait Size =
+    def size(self) -> Int32
+    def twice(self) -> Int32 = self.size() + self.size()
+impl Int32: Size =
+    def size(self) -> Int32 = self
+impl Text: Size =
+    def size(self) -> Int32 = Int32(self.utf8().len())
+for<T: Size>
+impl &List<T>: Size =
+    def size(self) -> Int32 =
+        match self with
+        | List.Nil -> 0
+        | List.Cons { head, tail } -> head.size() + tail.size()
+struct G
+impl G =
+    def cons<T: Any>(x: T, xs: &List<T>) -> &List<T> = &List.Cons { head = x, tail = xs }
+    def pair<T: Size>(a: T, b: T) -> Int32 = a.twice() * 100 + b.size()
+    def dup<T: Size>(a: T) -> Int32 = G.pair(a, a) + a.size()
+    def map<T: Any, U: Any>(xs: &List<T>, f: Fn(T) -> U) -> &List<U> =
+        match xs with
+        | List.Nil -> &List.Nil
+        | List.Cons { head, tail } -> &List.Cons { head = f(head), tail = G.map(tail, f) }
+---
+let a = G.cons(fmt("ab{}", 1), G.cons(fmt("cde{}", 2), &List.Nil)) in
+show(a.size()); show(a.twice()); show(G.dup(a)); show(G.pair(a, a));
+show(G.dup(G.cons(fmt("ab{}", 1), &List.Nil)));
+show(G.dup(fmt("xyz{}", 1)));
+show(G.map(a, |t: Text| t.size()).twice());
+show(G.map(G.map(a, |t: Text| t.concat("!")), |t: Text| t.size()).size());
+show(G.map(G.cons(fmt("ab{}", 1), &List.Nil), |t: Text| t.concat("!")).size());
+show(G.map(G.cons(1, G.cons(2, &List.Nil)), |n: Int32| fmt("{}{}", n, n)).size());
+show(G.map(G.cons(1, G.cons(2, &List.Nil)), |n: Int32| n + 1).twice() + a.size())
+=== dest_mutual_and_kinds
+enum List = Nil | Cons { head: Int32, tail: &List }
+struct Node { left: Option<&Node>, key: Int32, name: Text, right: Option<&Node> }
+struct Mixed { a: &List, n: Int64, flag: Bool, f: Float64, b: &List }
+struct D
+impl D =
+    def build(n: Int32, acc: &List) -> &List =
+        if n == 0 then acc else D.build(n - 1, &List.Cons { head = n, tail = acc })
+    def sum(xs: &List, acc: Int32) -> Int32 =
+        match xs with
+        | List.Nil -> acc
+        | List.Cons { head, tail } -> D.sum(tail, acc + head)
+    def odd(xs: &List) -> &List =
+        match xs with
+        | List.Nil -> &List.Nil
+        | List.Cons { head, tail } -> &List.Cons { head = head + 1, tail = D.even(tail) }
+    def even(xs: &List) -> &List =
+        match xs with
+        | List.Nil -> &List.Nil
+        | List.Cons { head, tail } -> &List.Cons { head = head * 2, tail = D.odd(tail) }
+    def count(xs: &List) -> Int64 = Int64(D.sum(xs, 0))
+    def any(xs: &List) -> Bool = D.sum(xs, 0) > 3
+    def avg(xs: &List) -> Float64 = Float64(D.sum(xs, 0)) / 2.0
+    def mixed_n(xs: &List) -> &Mixed = &Mixed { a = xs, n = D.count(xs), flag = true, f = 1.5, b = &List.Nil }
+    def mixed_flag(xs: &List) -> &Mixed = &Mixed { a = xs, n = 3, flag = D.any(xs), f = 1.5, b = &List.Nil }
+    def mixed_f(xs: &List) -> &Mixed = &Mixed { a = xs, n = 3, flag = false, f = D.avg(xs), b = xs }
+    def mixed_a(xs: &List) -> &Mixed = &Mixed { a = D.odd(xs), n = 3, flag = false, f = 0.5, b = xs }
+    def mixed_two(xs: &List) -> &Mixed = &Mixed { a = D.odd(xs), n = D.count(xs), flag = D.any(xs), f = D.avg(xs), b = D.even(xs) }
+    def show_mixed(m: &Mixed) -> Text = fmt("{} {} {} {} {}", D.sum(m.a, 0), m.n, m.flag, m.f, D.sum(m.b, 0))
+    def head_call(xs: &List) -> &List =
+        match xs with
+        | List.Nil -> &List.Nil
+        | List.Cons { head, tail } -> &List.Cons { head = D.sum(tail, head), tail = tail }
+    def head_into(xs: &List) -> &List =
+        match xs with
+        | List.Nil -> &List.Nil
+        | List.Cons { head, tail } -> &List.Cons { head = D.total(tail), tail = tail }
+    def total(xs: &List) -> Int32 =
+        match xs with
+        | List.Nil -> 0
+        | List.Cons { head, tail } -> if head > 100 then D.total(tail) else head + D.sum(tail, 0)
+    def append(xs: &List, ys: &List) -> &List =
+        match xs with
+        | List.Nil -> ys
+        | List.Cons { head, tail } -> &List.Cons { head = head, tail = D.append(tail, ys) }
+    def same(xs: &List, keep: Bool) -> &List =
+        if keep then xs else
+        match xs with
+        | List.Nil -> xs
+        | List.Cons { head, tail } -> &List.Cons { head = head, tail = D.same(tail, head % 2 == 0) }
+---
+let xs = D.build(5, &List.Nil) in
+show(D.sum(D.odd(xs), 0)); show(D.sum(D.odd(D.build(5, &List.Nil)), 0));
+show(D.show_mixed(D.mixed_n(xs))); show(D.show_mixed(D.mixed_n(D.build(3, &List.Nil))));
+show(D.show_mixed(D.mixed_flag(xs))); show(D.show_mixed(D.mixed_flag(D.build(3, &List.Nil))));
+show(D.show_mixed(D.mixed_f(xs))); show(D.show_mixed(D.mixed_f(D.build(3, &List.Nil))));
+show(D.show_mixed(D.mixed_a(xs))); show(D.show_mixed(D.mixed_a(D.build(3, &List.Nil))));
+show(D.show_mixed(D.mixed_two(xs))); show(D.show_mixed(D.mixed_two(D.build(3, &List.Nil))));
+show(D.sum(D.head_call(xs), 0)); show(D.sum(D.head_call(D.build(3, &List.Nil)), 0));
+show(D.sum(D.head_into(xs), 0)); show(D.sum(D.head_into(D.build(3, &List.Nil)), 0));
+show(D.sum(D.append(xs, xs), 0)); show(D.sum(D.append(D.build(3, &List.Nil), xs), 0));
+show(D.sum(D.append(xs, D.build(3, &List.Nil)), 0)); show(D.sum(D.append(D.build(3, &List.Nil), D.build(3, &List.Nil)), 0));
+show(D.sum(D.same(xs, false), 0)); show(D.sum(D.same(D.build(6, &List.Nil), false), 0)); show(D.sum(D.same(xs, true), 0));
+show(D.sum(xs, 0))
+=== dest_long_lists
+enum List = Nil | Cons { head: Int32, tail: &List }
+struct D
+impl D =
+    def build(n: Int32, acc: &List) -> &List =
+        if n == 0 then acc else D.build(n - 1, &List.Cons { head = n, tail = acc })
+    def sum(xs: &List, acc: Int64) -> Int64 =
+        match xs with
+        | List.Nil -> acc
+        | List.Cons { head, tail } -> D.sum(tail, acc + Int64(head))
+    def odd(xs: &List) -> &List =
+        match xs with
+        | List.Nil -> &List.Nil
+        | List.Cons { head, tail } -> &List.Cons { head = head + 1, tail = D.even(tail) }
+    def even(xs: &List) -> &List =
+        match xs with
+        | List.Nil -> &List.Nil
+        | List.Cons { head, tail } -> &List.Cons { head = head * 2, tail = D.odd(tail) }
+    def append(xs: &List, ys: &List) -> &List =
+        match xs with
+        | List.Nil -> ys
+        | List.Cons { head, tail } -> &List.Cons { head = head, tail = D.append(tail, ys) }
+    def filter(xs: &List) -> &List =
+        match xs with
+        | List.Nil -> &List.Nil
+        | List.Cons { head, tail } -> if head % 3 == 0 then D.filter(tail) else &List.Cons { head = head, tail = D.filter(tail) }
+---
+let xs = D.build(1000000, &List.Nil) in
+show(D.sum(D.odd(xs), 0));
+show(D.sum(D.append(xs, xs), 0));
+show(D.sum(D.filter(xs), 0));
+show(D.sum(D.filter(D.append(D.odd(D.build(1000000, &List.Nil)), D.build(1000000, &List.Nil))), 0));
+show(D.sum(xs, 0))

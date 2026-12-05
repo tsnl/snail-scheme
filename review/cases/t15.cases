@@ -1,0 +1,47 @@
+=== set_counted_elements *
+enum List = Nil | Cons { head: Int32, tail: &List }
+struct E { name: Text, xs: &List, f: Fn(Int32) -> Int32 }
+struct V
+impl V =
+    def build(n: Int32, acc: &List) -> &List =
+        if n == 0 then acc else V.build(n - 1, &List.Cons { head = n, tail = acc })
+    def sum(xs: &List, acc: Int32) -> Int32 =
+        match xs with
+        | List.Nil -> acc
+        | List.Cons { head, tail } -> V.sum(tail, acc + head)
+    def e(n: Int32) -> E = let k = fmt("k{}", n) in E { name = fmt("e{}", n), xs = V.build(n, &List.Nil), f = |x| x + n + Int32(k.utf8().len()) }
+    def es(n: USize) -> Span<E> = Span<E>.make(n, |i| V.e(Int32(i)))
+    def all(s: Span<E>, i: USize, acc: Text) -> Text =
+        if i == s.len() then acc else V.all(s, i + 1, fmt("{}{}:{}:{} ", acc, s[i].name, V.sum(s[i].xs, 0), (s[i].f)(1)))
+    def bump(n: USize, s: Span<E>) -> Span<E> =
+        if n == 0 then s else V.bump(n - 1, s.set(n - 1, E { name = s[n - 1].name.concat("!"), xs = &List.Cons { head = 9, tail = s[n - 1].xs }, f = s[n - 1].f }))
+    def rot(n: USize, s: Span<E>) -> Span<E> =
+        if n == 0 then s else V.rot(n - 1, s.set(n - 1, s[(n + 1) % s.len()]))
+    def fs(n: USize) -> Span<Fn(Int32) -> Int32> = Span<Fn(Int32) -> Int32>.make(n, |i| |x| x * Int32(i))
+    def chain(n: USize, s: Span<Fn(Int32) -> Int32>) -> Span<Fn(Int32) -> Int32> =
+        if n == 0 then s else let old = s[n - 1] in V.chain(n - 1, s.set(n - 1, |x| old(x) + 1))
+    def apply(s: Span<Fn(Int32) -> Int32>, i: USize, acc: Int32) -> Int32 =
+        if i == s.len() then acc else V.apply(s, i + 1, acc * 10 + (s[i])(3))
+    def lists(n: USize) -> Span<&List> = Span<&List>.make(n, |i| V.build(Int32(i), &List.Nil))
+    def push(n: USize, s: Span<&List>) -> Span<&List> =
+        if n == 0 then s else V.push(n - 1, s.set(n - 1, &List.Cons { head = 5, tail = s[n - 1] }))
+    def sums(s: Span<&List>, i: USize, acc: Int32) -> Int32 =
+        if i == s.len() then acc else V.sums(s, i + 1, acc * 100 + V.sum(s[i], 0))
+    def arrs(n: USize) -> Span<Arr<Text, 2>> = Span<Arr<Text, 2>>.make(n, |i| [fmt("a{}", i), fmt("b{}", i)])
+    def swap(n: USize, s: Span<Arr<Text, 2>>) -> Span<Arr<Text, 2>> =
+        if n == 0 then s else V.swap(n - 1, s.set(n - 1, [s[n - 1][1], s[n - 1][0]]))
+    def flat(s: Span<Arr<Text, 2>>, i: USize, acc: Text) -> Text =
+        if i == s.len() then acc else V.flat(s, i + 1, acc.concat(s[i][0]).concat(s[i][1]))
+---
+show(V.all(V.bump(3, V.es(3)), 0, ""))
+let s = V.es(3) in show(V.all(V.bump(3, s), 0, "").concat(V.all(s, 0, "")))
+let s = V.es(3) in show(V.all(V.bump(2, s.subspan(1, 2)), 0, "").concat(V.all(s, 0, "")))
+show(V.all(V.rot(3, V.es(3)), 0, ""))
+let s = V.es(3) in show(V.all(V.rot(3, s), 0, "").concat(V.all(V.rot(2, s), 0, "")).concat(V.all(s, 0, "")))
+show(V.apply(V.chain(3, V.fs(3)), 0, 0))
+let s = V.fs(3) in show(V.apply(V.chain(3, s), 0, 0) + V.apply(V.chain(2, s), 0, 0) + V.apply(s, 0, 0))
+show(V.sums(V.push(3, V.lists(3)), 0, 0))
+let s = V.lists(3) in show(V.sums(V.push(3, s), 0, 0) + V.sums(V.push(3, V.push(2, s)), 0, 0) + V.sums(s, 0, 0))
+show(V.flat(V.swap(3, V.arrs(3)), 0, ""))
+let s = V.arrs(3) in show(V.flat(V.swap(3, s), 0, "").concat(V.flat(V.swap(1, s.subspan(2, 1)), 0, "")).concat(V.flat(s, 0, "")))
+show(V.sums(V.push(100000, V.lists(100000)).subspan(99998, 2), 0, 0))

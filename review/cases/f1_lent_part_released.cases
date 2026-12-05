@@ -1,0 +1,39 @@
+=== f1a_first_field_as_last_use *
+struct Person { name: Text, title: Text }
+struct M
+impl M =
+    def greet(name: Text) -> Text = fmt("hello {} and {}!", fmt("{}", 12345678), name)
+    def last_arg(p: Person) -> Text = M.greet(p.name)
+    def two(a: Text, b: Text) -> Text = fmt("{}/{}", a, b)
+    def swapped(p: Person) -> Text = M.two(p.title, p.name)
+    def in_order(p: Person) -> Text = M.two(p.name, p.title)
+    def person(n: Int32) -> Person = Person { name = fmt("name-number-{}", n), title = fmt("title-number-{}", n) }
+---
+show(M.last_arg(M.person(1)))
+show(M.swapped(M.person(2)))
+show(M.in_order(M.person(3)))
+let p = M.person(4) in show(M.last_arg(p).concat(M.swapped(p)))
+=== f1b_first_field_by_name_in_method *
+struct Person { name: Text, title: Text }
+struct M
+impl M =
+    def two(a: Text, b: Text) -> Text = fmt("{}/{}", a, b)
+    def person(n: Int32) -> Person = Person { name = fmt("name-number-{}", n), title = fmt("title-number-{}", n) }
+impl Person =
+    def describe(self) -> Text = M.two(name, title)
+    def describe2(self) -> Text = M.two(title, name)
+---
+show(M.person(1).describe())
+show(M.person(2).describe2())
+let p = M.person(3) in show(p.describe().concat(p.describe2()))
+=== f1c_utf8_view *
+struct M
+impl M =
+    def count(bytes: Span<UInt8>) -> Text = fmt("{}:{}", fmt("{}", 12345678), bytes[0])
+    def both(bytes: Span<UInt8>, t: Text) -> Text = let n = M.count(t.utf8()) in fmt("{}{}", n, bytes[0])
+---
+show(M.count(fmt("abcdefghij{}", 1).utf8()))
+let t = fmt("abcdefghij{}", 1) in show(M.count(t.utf8()))
+let t = fmt("abcdefghij{}", 1) in show(M.both(t.utf8(), t))
+show(fmt("abcdefghij{}", 1) == fmt("abcdefghij{}", 1))
+let t = fmt("abcdefghij{}", 1) in let u = fmt("abcdefghij{}", 1) in show(t == u)

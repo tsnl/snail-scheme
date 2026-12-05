@@ -1,0 +1,61 @@
+=== dest_traits_lent_memory *
+enum List<T: Any> = Nil | Cons { head: T, tail: &List<T> }
+struct Cfg { label: Text, step: Int32, marks: Span<Text> }
+trait Mapper =
+    def over(self, xs: &List<Int32>) -> &List<Int32>
+struct Add { n: Int32 }
+struct Tag { cfg: Cfg }
+impl Add: Mapper =
+    def over(self, xs: &List<Int32>) -> &List<Int32> =
+        match xs with
+        | List.Nil -> &List.Nil
+        | List.Cons { head, tail } -> &List.Cons { head = head + n, tail = self.over(tail) }
+impl Tag: Mapper =
+    def over(self, xs: &List<Int32>) -> &List<Int32> =
+        match xs with
+        | List.Nil -> &List.Nil
+        | List.Cons { head, tail } -> &List.Cons { head = head + cfg.step + Int32(cfg.marks.len()), tail = self.over(tail) }
+struct D
+impl D =
+    def build(n: Int32, acc: &List<Int32>) -> &List<Int32> =
+        if n == 0 then acc else D.build(n - 1, &List.Cons { head = n, tail = acc })
+    def sum(xs: &List<Int32>, acc: Int64) -> Int64 =
+        match xs with
+        | List.Nil -> acc
+        | List.Cons { head, tail } -> D.sum(tail, acc + Int64(head))
+    def cfg(n: Int32) -> Cfg = Cfg { label = fmt("c{}", n), step = n, marks = Span<Text>.make(USize(n), |i| fmt("m{}", i)) }
+    def via<M: Mapper>(m: M, xs: &List<Int32>) -> &List<Int32> = m.over(xs)
+    def label(xs: &List<Int32>, cfg: Cfg) -> &List<Text> =
+        match xs with
+        | List.Nil -> &List.Nil
+        | List.Cons { head, tail } -> &List.Cons { head = fmt("{}{}{}", cfg.label, head, cfg.marks[0]), tail = D.label(tail, cfg) }
+    def label_set(xs: &List<Int32>, cfg: Cfg) -> &List<Text> =
+        match xs with
+        | List.Nil -> &List.Nil
+        | List.Cons { head, tail } ->
+            &List.Cons { head = fmt("{}{}", cfg.marks[0], head), tail = D.label_set(tail, Cfg { label = cfg.label, step = cfg.step, marks = cfg.marks.set(0, fmt("{}", head)) }) }
+    def size(xs: &List<Text>, acc: USize) -> USize =
+        match xs with
+        | List.Nil -> acc
+        | List.Cons { head, tail } -> D.size(tail, acc + head.utf8().len())
+    def zip(xs: &List<Int32>, ys: &List<Int32>) -> &List<Int32> =
+        match xs with
+        | List.Nil -> &List.Nil
+        | List.Cons { head, tail } -> &List.Cons { head = head + Int32(D.sum(ys, 0)), tail = D.zip(tail, ys) }
+    def weave(xs: &List<Int32>, ys: &List<Int32>) -> &List<Int32> =
+        match xs with
+        | List.Nil -> ys
+        | List.Cons { head, tail } -> &List.Cons { head = head, tail = D.weave(ys, tail) }
+---
+show(D.sum(Add { n = 5 }.over(D.build(1000000, &List.Nil)), 0))
+show(D.sum(D.via(Add { n = 5 }, D.build(1000000, &List.Nil)), 0))
+show(D.sum(Tag { cfg = D.cfg(3) }.over(D.build(1000000, &List.Nil)), 0))
+let t = Tag { cfg = D.cfg(3) } in let xs = D.build(1000000, &List.Nil) in show(D.sum(t.over(xs), 0) + D.sum(D.via(t, xs), 0) + D.sum(xs, 0))
+show(D.size(D.label(D.build(100000, &List.Nil), D.cfg(2)), 0))
+let c = D.cfg(2) in let xs = D.build(100000, &List.Nil) in show(D.size(D.label(xs, c), 0) + D.size(D.label(xs, c), 0))
+show(D.size(D.label_set(D.build(100000, &List.Nil), D.cfg(2)), 0))
+let c = D.cfg(2) in let xs = D.build(100000, &List.Nil) in show(D.size(D.label_set(xs, c), 0) + D.size(D.label_set(xs, c), 0) + c.marks[0].utf8().len())
+show(D.sum(D.zip(D.build(1000000, &List.Nil), D.build(3, &List.Nil)), 0))
+let ys = D.build(3, &List.Nil) in let xs = D.build(1000000, &List.Nil) in show(D.sum(D.zip(xs, ys), 0) + D.sum(D.zip(ys, xs), 0))
+show(D.sum(D.weave(D.build(1000000, &List.Nil), D.build(500000, &List.Nil)), 0))
+let ys = D.build(3, &List.Nil) in let xs = D.build(1000000, &List.Nil) in show(D.sum(D.weave(xs, ys), 0) + D.sum(D.weave(ys, xs), 0) + D.sum(D.weave(xs, xs), 0))

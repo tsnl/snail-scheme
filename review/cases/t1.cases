@@ -1,0 +1,21 @@
+=== smoke
+enum List = Nil | Cons { head: Int32, tail: &List }
+struct L
+impl L =
+    def build(n: Int32, acc: &List) -> &List =
+        if n == 0 then acc else L.build(n - 1, &List.Cons { head = n, tail = acc })
+    def sum(xs: &List, acc: Int32) -> Int32 =
+        match xs with
+        | List.Nil -> acc
+        | List.Cons { head, tail } -> L.sum(tail, acc + head)
+---
+show(L.sum(L.build(5, &List.Nil), 0))
+=== lend_field0
+struct P { s: Text, n: Int32 }
+struct M
+impl M =
+    def noise(t: Text) -> Text =
+        let junk = Span<Text>.make(6, |i| fmt("zzzzzzzzzz{}", i)) in junk[5].concat(t)
+    def f(p: P) -> Text = M.noise(p.s)
+---
+show(M.f(P { s = fmt("abcdefghij{}", 1), n = 2 }))

@@ -1,0 +1,73 @@
+=== tail_loops *
+enum List = Nil | Cons { head: Int32, tail: &List }
+enum Tree = Leaf | Node { left: &Tree, key: Int32, right: &Tree }
+struct P { s: Text, xs: &List }
+struct K
+impl K =
+    def build(n: Int32, acc: &List) -> &List =
+        if n == 0 then acc else K.build(n - 1, &List.Cons { head = n, tail = acc })
+    def len(xs: &List, acc: Int32) -> Int32 =
+        match xs with
+        | List.Nil -> acc
+        | List.Cons { head = _, tail } -> K.len(tail, acc + 1)
+    def cond_only(n: Int32, xs: &List, t: Text) -> Int32 =
+        if n == 0 then Int32(t.utf8().len())
+        else if K.len(xs, 0) > 100 then K.cond_only(n - 1, xs, t) else K.cond_only(n - 1, xs, fmt("{}", n))
+    def dead_branch(n: Int32, xs: &List, ys: &List) -> Int32 =
+        if n == 0 then K.len(xs, 0)
+        else if n % 2 == 0 then K.dead_branch(n - 1, xs, &List.Nil) else K.dead_branch(n - 1, ys, &List.Cons { head = n, tail = &List.Nil })
+    def unused(n: Int32, xs: &List, t: Text) -> Int32 =
+        if n == 0 then 7 else K.unused(n - 1, &List.Cons { head = n, tail = &List.Nil }, fmt("{}", n))
+    def discard(n: Int32, xs: &List) -> Int32 =
+        if n == 0 then K.len(xs, 0) else let _ = K.build(3, &List.Nil) in K.discard(n - 1, xs)
+    def tree_loop(xs: &List, t: &Tree) -> &Tree =
+        match xs with
+        | List.Nil -> t
+        | List.Cons { head, tail } -> K.tree_loop(tail, &Tree.Node { left = t, key = head, right = &Tree.Leaf })
+    def depth(t: &Tree, acc: Int32) -> Int32 =
+        match t with
+        | Tree.Leaf -> acc
+        | Tree.Node { left, key = _, right = _ } -> K.depth(left, acc + 1)
+    def boxes(xs: &List, acc: &Int32) -> Int32 =
+        match xs with
+        | List.Nil -> acc.*
+        | List.Cons { head, tail } -> K.boxes(tail, &(acc.* + head % 2))
+    def texts(xs: &List, acc: &Text) -> USize =
+        match xs with
+        | List.Nil -> acc.utf8().len()
+        | List.Cons { head, tail } -> K.texts(tail, &fmt("{}", head))
+    def structs(n: Int32, p: P) -> Int32 =
+        if n == 0 then K.len(p.xs, 0) else
+        match p with
+        | P { s, xs } -> K.structs(n - 1, P { s = s, xs = &List.Cons { head = n, tail = xs } })
+    def structs2(n: Int32, p: P) -> USize =
+        if n == 0 then p.s.utf8().len() else
+        match p with
+        | P { s, xs } -> K.structs2(n - 1, P { s = fmt("{}", n), xs = xs })
+    def lent_loop(n: Int32, xs: &List, acc: Int32) -> Int32 =
+        if n == 0 then acc else K.lent_loop(n - 1, xs, acc + K.len(xs, 0))
+    def closure_loop(n: Int32, f: Fn(Int32) -> Int32, acc: Int32) -> Int32 =
+        if n == 0 then acc else K.closure_loop(n - 1, f, f(acc))
+    def closure_rebuild(n: Int32, f: Fn(Int32) -> Int32) -> Int32 =
+        if n == 0 then f(0) else let k = f(n) in K.closure_rebuild(n - 1, |x| x + k % 3)
+    def opt_loop(n: Int32, o: Option<&List>) -> Int32 =
+        if n == 0 then (match o with | Option.None -> 0 | Option.Some { value } -> K.len(value, 0))
+        else match o with
+            | Option.None -> K.opt_loop(n - 1, Option.Some { value = &List.Nil })
+            | Option.Some { value } -> K.opt_loop(n - 1, Option.Some { value = &List.Cons { head = n, tail = value } })
+---
+show(K.cond_only(1000000, K.build(3, &List.Nil), "x"))
+show(K.dead_branch(1000000, K.build(3, &List.Nil), K.build(2, &List.Nil)))
+show(K.unused(1000000, K.build(3, &List.Nil), "x"))
+show(K.discard(1000000, K.build(3, &List.Nil)))
+show(K.depth(K.tree_loop(K.build(1000000, &List.Nil), &Tree.Leaf), 0))
+let xs = K.build(1000000, &List.Nil) in show(K.depth(K.tree_loop(xs, &Tree.Leaf), 0) + K.len(xs, 0))
+show(K.boxes(K.build(1000000, &List.Nil), &0))
+show(K.texts(K.build(1000000, &List.Nil), &"x"))
+show(K.structs(1000000, P { s = fmt("a{}", 1), xs = &List.Nil }))
+show(K.structs2(1000000, P { s = fmt("a{}", 1), xs = &List.Nil }))
+let xs = K.build(3, &List.Nil) in show(K.lent_loop(1000000, xs, 0) + K.len(xs, 0))
+show(K.lent_loop(1000000, K.build(3, &List.Nil), 0))
+let k = fmt("abc{}", 1) in show(K.closure_loop(1000000, |x| x + Int32(k.utf8().len()), 0))
+show(K.closure_rebuild(100000, |x| x))
+show(K.opt_loop(1000000, Option.None))

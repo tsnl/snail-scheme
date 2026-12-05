@@ -1,0 +1,21 @@
+=== set_basic
+struct V
+impl V =
+    def texts(n: USize) -> Span<Text> = Span<Text>.make(n, |i| fmt("s{}", i))
+    def all(xs: Span<Text>, i: USize, acc: Text) -> Text =
+        if i == xs.len() then acc else V.all(xs, i + 1, acc.concat(xs[i]))
+---
+show(V.all(V.texts(3).set(1, "new"), 0, ""));
+let v = V.texts(2) in let w = v.set(0, "new") in show(fmt("{}{}{}", V.all(v, 0, ""), w[0], w[1]))
+=== set_copied_mentions
+struct Pair { a: Span<Int32>, b: Span<Int32> }
+struct M
+impl M =
+    def first(v: Span<Int32>) -> Int32 = v[0]
+    def two(a: Span<Int32>, b: Span<Int32>) -> Int32 = a[0] * 1000 + b[0]
+---
+let v = Span<Int32>.make(2, |i| Int32(i) + 5) in
+let p = Pair { a = (let w = v in w.set(0, 9)), b = v } in
+show(p.a[0]); show(p.b[0]);
+let v2 = Span<Int32>.make(2, |i| Int32(i) + 5) in
+show(M.two((match v2 with | w -> w.set(0, 9)), v2))
