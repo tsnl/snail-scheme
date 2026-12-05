@@ -1,8 +1,0 @@
-#! Calls and integer arithmetic, with nothing in memory.
-
-struct Main
-
-impl Main =
-    def fib(n: Int32) -> Int32 = if n < 2 then n else Main.fib(n - 1) + Main.fib(n - 2)
-
-    def main() -> Int32 = Main.fib(35)
