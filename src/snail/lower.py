@@ -45,6 +45,7 @@ from .typer import (
     is_irrefutable,
     is_literal,
     lambda_hint,
+    lent_as_span,
     literal_first,
     literal_value,
     record_hints,
@@ -262,9 +263,12 @@ class Program:
             taken, returned = (*taken, lir.Local(INTO, self.pointer)), lir.Empty()
         if node.body is None:
             return lir.Function(name, taken, returned, None, node.link_name)
-        lent = {p.name for p in node.params if p.ref}
-        lent |= {n for (n, _), to in zip(parameters, lent_to, strict=False) if to}
-        values = tuple((n, replace(v, lent=n in lent)) for n, v in values)
+        refs = {p.name for p in node.params if p.ref}
+        lent = refs | {n for (n, _), to in zip(parameters, lent_to, strict=False) if to}
+        views = {n for n, type_ in parameters if n in refs and is_span(type_)}
+        values = tuple(
+            (n, replace(v, lent=n in lent, view=n in views)) for n, v in values
+        )
         names = self.body_values(node, values)
         fields = frozenset(names) - frozenset(n for n, _ in parameters)
         self.trace_body(node.body, tuple(n for n, _ in parameters), fields)
@@ -1231,12 +1235,36 @@ class Program:
         address. It is a boxed array, an offset into it, and a count."""
         slot = slots.take(self.context.layout(builtins.BYTES))
         self.own_place(slots, type_, slot)
-        writes = (
+        return self.span_words(slot, box, offset, count), slot
+
+    def span_words(
+        self,
+        slot: lir.Expr,
+        box: lir.Expr,
+        offset: lir.Expr | int,
+        count: lir.Expr | int,
+    ) -> tuple[lir.Expr, ...]:
+        return (
             self.write_word(slot, 0, box),
             self.write_word(slot, 1, offset),
             self.write_word(slot, 2, count),
         )
-        return writes, slot
+
+    def span_view(
+        self, slots: Slots, values: lir.Expr, type_: t.VecType | t.ArrayType
+    ) -> lir.Expr:
+        """A span over a Vec's or an array's values that nobody owns. Its box
+        is where a boxed array's two words would come before the values; a
+        view never reads them."""
+        held = slots.local(self.pointer)
+        slot = slots.take(self.context.layout(builtins.BYTES))
+        if isinstance(type_, t.VecType):
+            box, count = held, self.read_word(held, 0)
+        else:
+            box = self.arithmetic("sub", held, 2 * self.word)
+            count = lir.Const(self.pointer, type_.count)
+        writes = self.span_words(slot, box, 0, count)
+        return lir.Let(held.name, values, effects_then_value(writes, slot))
 
     def span_of_array(
         self, slots: Slots, array: lir.Expr, type_: t.ArrayType, site: str
@@ -1356,9 +1384,10 @@ class Program:
         span: lir.Expr,
         arguments: tuple[lir.Expr, ...],
         site: str,
+        view: bool = False,
     ) -> lir.Expr:
         """`s.subspan(start, count)`: count values from start, within s's
-        count: one more owner of the same boxed array."""
+        count: one more owner of the same boxed array, or of a view none."""
         held = lir.Local(site, self.pointer)
         start = lir.Local(site + ".start", self.pointer)
         count = lir.Local(site + ".count", self.pointer)
@@ -1367,9 +1396,13 @@ class Program:
         beyond = self.compare("gt_u", count, self.arithmetic("sub", had, start))
         outside = lir.Builtin("(i32.or {0} {1})", (past, beyond), I32)
         offset = self.arithmetic("add", self.read_word(held, 1), start)
-        writes, slot = self.new_span(slots, type_, box, offset, count)
-        kept = lir.Call("@retain", (box,), lir.Empty())
-        made = effects_then_value((*writes, kept), slot)
+        if view:
+            slot = slots.take(self.context.layout(builtins.BYTES))
+            made = effects_then_value(self.span_words(slot, box, offset, count), slot)
+        else:
+            writes, slot = self.new_span(slots, type_, box, offset, count)
+            kept = lir.Call("@retain", (box,), lir.Empty())
+            made = effects_then_value((*writes, kept), slot)
         checked = lir.If(outside, lir.Unreachable(self.pointer), made)
         first, second = arguments
         return let_each(((held, span), (start, first), (count, second)), checked)
@@ -1647,6 +1680,10 @@ class Typed:
     # Lent for this call: read here, owned and released by someone who
     # outlives the call. A `ref` parameter, and what is read out of one.
     lent: bool = False
+    # A `ref` span parameter, which may be a Vec's or an array's values with
+    # no box of their own to count: never copied, and lent on only to another
+    # `ref` parameter.
+    view: bool = False
 
 
 @dataclass(eq=False)
@@ -2220,7 +2257,8 @@ class Body:
             else:
                 kept = self.lowerer.owned_stable_value(value)
             held.append((local, kept))
-            inner = inner.with_value(b.name, Typed(local, value.type, lent=value.lent))
+            bound = Typed(local, value.type, lent=value.lent, view=value.view)
+            inner = inner.with_value(b.name, bound)
         return inner, tuple(held)
 
     #
@@ -2494,8 +2532,10 @@ class Lowerer:
     def require_copyable(self, value: Typed) -> None:
         """A value that holds a box with one owner is moved by its owner, or
         lent with `ref`; it is never copied."""
+        assert self.slots.at is not None
+        if value.view:
+            raise_view_handed_on(self.slots.at)
         if self.context.is_affine(value.type):
-            assert self.slots.at is not None
             raise TypeCheckError(
                 self.slots.at,
                 "not-owned",
@@ -2938,6 +2978,18 @@ class Lowerer:
             return argument
         return Typed(self.owned_stable_value(argument), argument.type)
 
+    def as_argument(self, argument: Typed, parameter: ast.Param, loc: Loc) -> Typed:
+        """An argument as its parameter takes it. A Vec or an array lent to a
+        `ref` span is a view of its values."""
+        if argument.view and not parameter.ref:
+            raise_view_handed_on(loc)
+        passed = lent_as_span(parameter.type, argument.type) if parameter.ref else None
+        if passed is None or passed == argument.type:
+            return argument
+        assert isinstance(argument.type, t.VecType | t.ArrayType)
+        view = self.program.span_view(self.slots, argument.ir, argument.type)
+        return Typed(view, passed, lent=True, view=True)
+
     def lends(self, argument: Typed) -> bool:
         """Whether an argument is lent to its callee and not handed over. A
         call hands over what it owns: a value it made, or a variable at its
@@ -3296,6 +3348,11 @@ class Lowerer:
         if method.name == "set" and receiver is not None:
             return self.set_element(node, method, receiver, arguments)
         site = binding_site(node.method, node.loc)
+        if method.name == "subspan" and receiver is not None and receiver.view:
+            given = tuple(a.ir for a in arguments)
+            program, span = self.program, method.receiver
+            made = program.subspan(self.slots, span, receiver.ir, given, site, True)
+            return Typed(made, span, lent=True, view=True)
         mark = self.pending_mark()
         on = receiver.ir if receiver is not None else lir.Nothing()
         given = tuple(a.ir for a in arguments)
@@ -3361,6 +3418,11 @@ class Lowerer:
         )
         if not extern:
             given = tuple(self.passed(a, to) for a, to in zip(given, lent, strict=True))
+            mine = len(given) - len(declared.params)
+            given = given[:mine] + tuple(
+                self.as_argument(a, p, node.loc)
+                for a, p in zip(given[mine:], declared.params, strict=True)
+            )
         mark = None if ours else self.slots.mark
         return self.call_function(
             specialization.name, extern, given, call.result, site, None, mark
@@ -3786,6 +3848,19 @@ class LastUses:
             if isinstance(operand, ast.LidExpr) and operand.name in self.scope:
                 first.setdefault(self.scope[operand.name], index)
         return {v: at for v, at in first.items() if v not in after}
+
+
+def is_span(type_: t.Type) -> bool:
+    return isinstance(type_, t.SpanType)
+
+
+def raise_view_handed_on(loc: Loc) -> None:
+    raise TypeCheckError(
+        loc,
+        "not-owned",
+        "a `ref` span may be a Vec's or an array's values: it is read where it"
+        " is, and lent on only to another `ref` parameter",
+    )
 
 
 def is_call(node: ast.BaseNode) -> bool:

@@ -945,6 +945,51 @@ class BackendTests(unittest.TestCase):
             self.assertEqual(raised.exception.id, "not-owned")
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    def test_a_vec_or_an_array_is_lent_as_a_span(self) -> None:
+        # A `ref` span parameter takes a Vec or an array as a view of its
+        # values, which nothing counts: it is read and lent on, never kept.
+        # Each case ends with no block left allocated.
+        declarations = textwrap.dedent("""\
+            struct W
+
+            impl W =
+                def sum(ref s: Span<Int32>, i: USize, acc: Int32) -> Int32 =
+                    if i == s.len() then acc else W.sum(s, i + 1, acc + s[i])
+                def total(ref s: Span<Int32>) -> Int32 = W.sum(s, 0, 0)
+                def inner(ref s: Span<Int32>) -> Int32 = W.total(s.subspan(1, s.len() - 2))
+                def first(ref s: Span<Text>) -> Text = s[0]
+                def counted(n: USize) -> Vec<Int32> = W.fill(Vec<Int32>.filled(n, 0), 0)
+                def fill(v: Vec<Int32>, i: USize) -> Vec<Int32> =
+                    if i == v.len() then v else W.fill(v.set(i, Int32(i) + 1), i + 1)
+            """)
+        cases = {
+            "W.total(W.counted(4))": "10",
+            "let v = W.counted(5) in W.total(v) + W.inner(v)": "24",
+            "W.total([1, 2, 3])": "6",
+            "let a = [4, 5, 6] in W.inner(a) + W.total(a)": "20",
+            "W.total([1, 2, 3].span())": "6",
+            'W.first([fmt("a{}", 1), "b"])': "a1",
+        }
+        body = "\n".join(f"show({case});" for case in cases) + "\n()"
+        expected = "".join(f"{answer}\n" for answer in cases.values())
+        program = main_program(body, declarations)
+        for arch in ARCHES:
+            with self.subTest(arch=arch):
+                self.assertEqual(run(program, arch), expected)
+        refused = (
+            "def keep(ref s: Span<Int32>) -> Span<Int32> = s",
+            "def part(ref s: Span<Int32>) -> Span<Int32> = s.subspan(0, 1)",
+            "def give(ref s: Span<Int32>) -> Int32 = V.own(s)",
+            "def held(ref s: Span<Int32>) -> Int32 = (|i: USize| s[i])(0)",
+        )
+        own = "def own(s: Span<Int32>) -> Int32 = 0"
+        for extra in refused:
+            methods = f"{declarations}\nstruct V\nimpl V =\n    {extra}\n    {own}\n"
+            with self.subTest(extra=extra), self.assertRaises(UserError) as raised:
+                compile_text(main_program("show(0)", methods))
+            self.assertEqual(raised.exception.id, "not-owned")
+
+    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_a_box_is_rebuilt_where_it_was_taken_apart(self) -> None:
         # A box with one owner is rebuilt in its own block, writing only what
         # changed, and a call whose answer fills its last field writes it

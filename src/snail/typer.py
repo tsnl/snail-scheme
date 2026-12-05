@@ -45,6 +45,7 @@ __all__ = [
     "is_irrefutable",
     "is_literal",
     "lambda_hint",
+    "lent_as_span",
     "literal_first",
     "literal_value",
     "record_hints",
@@ -545,7 +546,8 @@ class Typer:
         formals = tuple(f.name for f in view.formals)
         parameters = tuple(p.type for p in view.params)
         bound = self.known_type_arguments(method, node, expected, scope)
-        return Signature(formals, written, parameters, view.return_type, bound)
+        lent = tuple(p.ref for p in view.params)
+        return Signature(formals, written, parameters, view.return_type, bound, lent)
 
     def known_type_arguments(
         self, method: Method, node: MethodCall, expected: t.Type | None, scope: Scope
@@ -875,6 +877,8 @@ class Signature:
     parameters: tuple[ast.Type, ...]
     answer: ast.Type | t.StructDecl | t.EnumDecl | None
     bound: Mapping[str, t.Type]
+    # Which parameters are `ref`.
+    lent: tuple[bool, ...] = ()
 
     def expected_argument_type(self, index: int) -> t.Type | None:
         parameter = self.parameters[index]
@@ -883,10 +887,15 @@ class Signature:
 
     def with_argument_type(self, index: int, actual: t.Type) -> Signature:
         formals = frozenset(self.formals)
-        bound = bind_type_parameters(
-            self.parameters[index], actual, formals, self.bound
-        )
+        parameter = self.parameters[index]
+        passed = self.passed_type(index, actual)
+        bound = bind_type_parameters(parameter, passed, formals, self.bound)
         return replace(self, bound=bound)
+
+    def passed_type(self, index: int, actual: t.Type) -> t.Type:
+        if index < len(self.lent) and self.lent[index]:
+            return lent_as_span(self.parameters[index], actual)
+        return actual
 
     def type_arguments(self, loc: Loc) -> tuple[t.Type, ...]:
         missing = tuple(f for f in self.formals if f not in self.bound)
@@ -901,8 +910,9 @@ class Signature:
     def expect_argument_types(
         self, nodes: tuple[ast.Expr, ...], found: tuple[t.Type, ...]
     ) -> None:
-        for node, parameter, type_ in zip(nodes, self.parameters, found, strict=True):
-            expect_type(self.resolve_type(parameter), type_, node.loc)
+        for index, (node, type_) in enumerate(zip(nodes, found, strict=True)):
+            expected = self.resolve_type(self.parameters[index])
+            expect_type(expected, self.passed_type(index, type_), node.loc)
 
     def result_type(self, loc: Loc) -> t.Type:
         arguments = self.type_arguments(loc)
@@ -915,6 +925,16 @@ class Signature:
                 return t.UNIT
             case _:
                 return self.resolve_type(self.answer)
+
+
+def lent_as_span(parameter: ast.Type, actual: t.Type) -> t.Type:
+    """A Vec or an array lent to a `ref` span parameter is lent as a span of
+    its values."""
+    match parameter, actual:
+        case ast.ArrayType(length=None), t.VecType() | t.ArrayType():
+            return t.SpanType(actual.element)
+        case _:
+            return actual
 
 
 def expect_type(expected: t.Type, found: t.Type, loc: Loc) -> None:
