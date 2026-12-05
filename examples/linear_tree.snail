@@ -1,29 +1,29 @@
 #! A search tree. `insert` is written once; each call says whether the tree it
 #! is handed is given up, and changed where it is, or kept.
 
-struct Node { left: Option<Arc<Node>>, key: Int32, right: Option<Arc<Node>> }
+struct Node { left: Option<&Node>, key: Int32, right: Option<&Node> }
 
 struct Tree
 
 impl Tree =
-    def insert(tree: Option<Arc<Node>>, key: Int32) -> Option<Arc<Node>> =
+    def insert(tree: Option<&Node>, key: Int32) -> Option<&Node> =
         match tree with
         | Option.None ->
-            Option.Some { value = Arc.new(Node { left = Option.None, key = key, right = Option.None }) }
+            Option.Some { value = &Node { left = Option.None, key = key, right = Option.None } }
         | Option.Some { value } -> Option.Some { value = Tree.inserted(value, key) }
 
-    def inserted(node: Arc<Node>, key: Int32) -> Arc<Node> =
+    def inserted(node: &Node, key: Int32) -> &Node =
         match node with
         | Node { left, key = at, right } ->
-            if key < at then Arc.new(Node { left = Tree.insert(left, key), key = at, right = right })
-            else Arc.new(Node { left = left, key = at, right = Tree.insert(right, key) })
+            if key < at then &Node { left = Tree.insert(left, key), key = at, right = right }
+            else &Node { left = left, key = at, right = Tree.insert(right, key) }
 
-    def sum(tree: Option<Arc<Node>>) -> Int32 =
+    def sum(tree: Option<&Node>) -> Int32 =
         match tree with
         | Option.None -> 0
         | Option.Some { value } -> Tree.sum_of(value)
 
-    def sum_of(node: Arc<Node>) -> Int32 =
+    def sum_of(node: &Node) -> Int32 =
         match node with
         | Node { left, key, right } -> Tree.sum(left) + key + Tree.sum(right)
 

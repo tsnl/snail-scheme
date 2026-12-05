@@ -67,7 +67,7 @@ def describe(type_: Type, qualified: bool = False) -> str:
         case SpanType(element=element):
             return f"Span<{describe(element, qualified)}>"
         case BoxType(element=element):
-            return f"Arc<{describe(element, qualified)}>"
+            return f"&{describe(element, qualified)}"
         case RecordType(fields=fields):
             return (
                 "{"

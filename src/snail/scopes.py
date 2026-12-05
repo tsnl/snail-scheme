@@ -1353,5 +1353,5 @@ def require_unique_names(names: tuple[tuple[str, Loc], ...], what: str) -> None:
 
 
 BUILTIN_TYPE_NAMES = frozenset(
-    (*builtins.VALTYPES, "USize", "Text", "Fn", "Self", "Arr", "Span", "Arc")
+    (*builtins.VALTYPES, "USize", "Text", "Fn", "Self", "Arr", "Span")
 )
