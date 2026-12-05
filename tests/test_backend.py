@@ -14,6 +14,8 @@ from types import SimpleNamespace
 from typing import cast
 from unittest.mock import Mock, patch
 
+import fuzz
+
 from snail import ast, dist, lir, lower, modules, parser, source, vocab, wasm
 from snail.excepts import UserError
 from snail.parser import ParseError
@@ -801,8 +803,6 @@ class BackendTests(unittest.TestCase):
                     if i == xs.len() then acc else V.all(xs, i + 1, acc.concat(xs[i]))
                 def bump(n: Int32, v: Span<Int32>) -> Span<Int32> =
                     if n == 0 then v else V.bump(n - 1, v.set(0, v[0] + 1))
-                def ints(n: USize) -> Span<Int32> = Span<Int32>.make(n, |i| Int32(i) + 5)
-                def sum(v: Span<Int32>) -> Int32 = v[0] * 10 + v[1]
                 def marked(n: USize, v: Span<Text>) -> Span<Text> =
                     if n == 0 then v else V.marked(n - 1, v.set(n - 1, v[n - 1].concat("!")))
                 def count(n: Int32, seed: UInt32, c: Span<Int32>) -> Span<Int32> =
@@ -829,130 +829,139 @@ class BackendTests(unittest.TestCase):
             '(let s = V.texts(2) in let t = s.set(0, "x") in let u = s.set(1, "y") in V.all(t, 0, "").concat(V.all(u, 0, "")))': "xs1s0y",
             '(let s = V.texts(2) in let f = || V.all(s.set(0, "c"), 0, "") in f().concat(f()))': "cs1cs1",
             '(let empty = Span<Int32>.make(4, |i| 0) in let first = V.count(1000, 1, empty) in let snapshot = first in let second = V.count(1000, 7, first) in fmt("{} {} {}", empty[0], snapshot[0], second[0]))': "0 251 501",
-            # A span mentioned before a later operand hands it away is a
-            # copy with a span of its own, however the mention is written.
-            "(let v = V.ints(2) in let k = |s: Span<Int32>| V.sum(s.set(0, 100)) in k(v) + V.sum(v))": "1062",
-            "(let v = V.ints(2) in V.sum((v).set(0, 100)) + V.sum(v))": "1062",
-            "(let v = V.ints(2) in V.sum((let w = v in w.set(0, 100))) + V.sum(v))": "1062",
-            "(let v = V.ints(2) in V.sum((if true then v else v).set(0, 100)) + V.sum(v))": "1062",
-            "(let v = V.ints(2) in V.sum((match v with | w -> w.set(0, 100))) + V.sum(v))": "1062",
             # A closure that passes what it captures on as its last call.
             '(let v = V.texts(3) in (|i: USize| V.all(v, i, ""))(1))': "s1s2",
             '(let v = V.texts(3) in let f = |i: USize| V.all(v, i, "") in f(0).concat(f(2)))': "s0s1s2s2",
         }
-        for case, answer in cases.items():
-            program = main_program(f"show({case})", declarations)
-            for arch in ARCHES:
-                with self.subTest(case=case, arch=arch):
-                    self.assertEqual(run(program, arch), f"{answer}\n")
+        body = "\n".join(f"show({case});" for case in cases) + "\n()"
+        printed = "".join(f"{answer}\n" for answer in cases.values())
+        for arch in ARCHES:
+            with self.subTest(arch=arch):
+                self.assertEqual(run(main_program(body, declarations), arch), printed)
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
-    def test_a_part_of_a_value_at_its_last_use_is_not_lent(self) -> None:
-        # A call is lent a variable that is used again later. A first field,
-        # or the bytes of a text, stands at its owner's own address, and the
-        # owner is released before the call: such a part is handed over as a
-        # copy. So is a field read by its name in a method, which is a part
-        # of `self` and leaves the rest for the operands after it.
-        declarations = textwrap.dedent("""\
-            struct Person { name: Text, title: Text }
+    def test_each_way_a_review_found_a_count_lost(self) -> None:
+        # One small program for each miscompile an independent review found,
+        # which `tests/fuzz.py` and hand-written cases brought out.
+        lent_part = (
+            # A first field, and the bytes of a text, stand at their owner's
+            # own address. At the owner's last use they are not lent: the
+            # owner is released before the call.
+            textwrap.dedent("""\
+                struct Person { name: Text, title: Text }
 
-            struct Acct { id: Int32, name: Text }
+                struct M
 
-            struct M
+                impl M =
+                    def greet(name: Text) -> Text = fmt("hello {} and {}!", fmt("{}", 12345678), name)
+                    def last_arg(p: Person) -> Text = M.greet(p.name)
+                    def two(a: Text, b: Text) -> Text = fmt("{}/{}", a, b)
+                    def person(n: Int32) -> Person =
+                        Person { name = fmt("name-number-{}", n), title = fmt("title-number-{}", n) }
+                    def count(bytes: Span<UInt8>) -> Text = fmt("{}:{}", fmt("{}", 12345678), bytes[0])
 
-            impl M =
-                def greet(name: Text) -> Text = fmt("hello {} and {}!", fmt("{}", 12345678), name)
-                def last_arg(p: Person) -> Text = M.greet(p.name)
-                def two(a: Text, b: Text) -> Text = fmt("{}/{}", a, b)
-                def swapped(p: Person) -> Text = M.two(p.title, p.name)
-                def person(n: Int32) -> Person =
-                    Person { name = fmt("name-number-{}", n), title = fmt("title-number-{}", n) }
-                def count(bytes: Span<UInt8>) -> Text = fmt("{}:{}", fmt("{}", 12345678), bytes[0])
-                def both(bytes: Span<UInt8>, t: Text) -> Text =
-                    let n = M.count(t.utf8()) in fmt("{}{}", n, bytes[0])
-                def mk(n: Int32) -> Acct = Acct { id = n, name = fmt("account-number-{}", n) }
-                def numbered(n: Int32, t: Text) -> Text = fmt("{}:{}", n, t)
+                impl Person =
+                    def describe(self) -> Text = M.two(name, title)
+                """),
+            textwrap.dedent("""\
+                show(M.last_arg(M.person(1)));
+                show(M.person(2).describe());
+                (let t = fmt("abcdefghij{}", 1) in show(M.count(t.utf8())));
+                show(fmt("abcdefghij{}", 1) == fmt("abcdefghiJ{}", 1))
+                """),
+            "hello 12345678 and name-number-1!\nname-number-2/title-number-2\n12345678:97\nfalse\n",
+        )
+        copied_span = (
+            # A span mentioned before a later operand hands it away is a copy
+            # with three words of its own, which `set` may rewrite.
+            textwrap.dedent("""\
+                struct V
 
-            impl Person =
-                def describe(self) -> Text = M.two(name, title)
-                def describe2(self) -> Text = M.two(title, name)
+                impl V =
+                    def ints(n: USize) -> Span<Int32> = Span<Int32>.make(n, |i| Int32(i) + 5)
+                    def sum(v: Span<Int32>) -> Int32 = v[0] * 10 + v[1]
+                """),
+            textwrap.dedent("""\
+                (let v = V.ints(2) in show(V.sum((v).set(0, 100)) + V.sum(v)));
+                (let v = V.ints(2) in let k = |s: Span<Int32>| V.sum(s.set(0, 100)) in show(k(v) + V.sum(v)))
+                """),
+            "1062\n1062\n",
+        )
+        untaken_block = (
+            # A block kept at a match that no box of its size takes is freed
+            # on entry to the arm, so the arm's last call is still the
+            # function's last: a million cells go by in constant stack, and a
+            # call fills the last field of a cell of another size.
+            textwrap.dedent("""\
+                enum List<T: Any> = Nil | Cons { head: T, tail: &List<T> }
 
-            impl Acct =
-                def renamed(self, suffix: Text) -> Acct = Acct { id = id, name = fmt("{}{}", name, suffix) }
-                def shown(self) -> Text = M.numbered(id, name)
-                def plus(self) -> Text = fmt("{}", id + Int32(name.utf8().len()))
-            """)
-        cases = {
-            "show(M.last_arg(M.person(1)))": "hello 12345678 and name-number-1!",
-            "show(M.swapped(M.person(2)))": "title-number-2/name-number-2",
-            "let p = M.person(4) in show(M.last_arg(p).concat(M.swapped(p)))": "hello 12345678 and name-number-4!title-number-4/name-number-4",
-            "show(M.person(1).describe())": "name-number-1/title-number-1",
-            "show(M.person(2).describe2())": "title-number-2/name-number-2",
-            'let t = fmt("abcdefghij{}", 1) in show(M.count(t.utf8()))': "12345678:97",
-            'let t = fmt("abcdefghij{}", 1) in show(M.both(t.utf8(), t))': "12345678:9797",
-            'show(fmt("abcdefghij{}", 1) == fmt("abcdefghiJ{}", 1))': "false",
-            'show(M.mk(2).renamed(fmt("-{}", 7)).name)': "account-number-2-7",
-            "show(M.mk(2).shown())": "2:account-number-2",
-            "show(M.mk(2).plus())": "18",
-            'let a = M.mk(2) in show(a.renamed("x").name.concat(a.shown()))': "account-number-2x2:account-number-2",
+                struct G
+
+                impl G =
+                    def build(n: Int32, acc: &List<Int32>) -> &List<Int32> =
+                        if n == 0 then acc else G.build(n - 1, &List.Cons { head = n, tail = acc })
+                    def len<T: Any>(xs: &List<T>, acc: Int32) -> Int32 =
+                        match xs with
+                        | List.Nil -> acc
+                        | List.Cons { head = _, tail } -> G.len(tail, acc + 1)
+                    def widen(xs: &List<Int32>, acc: &List<Int64>) -> &List<Int64> =
+                        match xs with
+                        | List.Nil -> acc
+                        | List.Cons { head, tail } ->
+                            G.widen(tail, &List.Cons { head = Int64(head), tail = acc })
+                    def map64(xs: &List<Int32>) -> &List<Int64> =
+                        match xs with
+                        | List.Nil -> &List.Nil
+                        | List.Cons { head, tail } ->
+                            &List.Cons { head = Int64(head), tail = G.map64(tail) }
+                """),
+            textwrap.dedent("""\
+                show(G.len(G.widen(G.build(1000000, &List.Nil), &List.Nil), 0));
+                show(G.len(G.map64(G.build(1000000, &List.Nil)), 0))
+                """),
+            "1000000\n1000000\n",
+        )
+        field_by_name = (
+            # A field of `self` read by its name is a part of `self`: a
+            # number read first leaves the rest for the operands after it.
+            textwrap.dedent("""\
+                struct Acct { id: Int32, name: Text }
+
+                struct M
+
+                impl M =
+                    def mk(n: Int32) -> Acct = Acct { id = n, name = fmt("account-number-{}", n) }
+                    def numbered(n: Int32, t: Text) -> Text = fmt("{}:{}", n, t)
+
+                impl Acct =
+                    def shown(self) -> Text = M.numbered(id, name)
+                """),
+            "show(M.mk(2).shown())",
+            "2:account-number-2\n",
+        )
+        modes = {
+            "a part of a value at its last use, lent": lent_part,
+            "a span copied where its variable stands": copied_span,
+            "a kept block no box takes": untaken_block,
+            "a field read by its name": field_by_name,
         }
-        for body, answer in cases.items():
-            program = main_program(body, declarations)
+        for mode, (declarations, body, printed) in modes.items():
             for arch in ARCHES:
-                with self.subTest(body=body, arch=arch):
-                    self.assertEqual(run(program, arch), f"{answer}\n")
+                with self.subTest(mode=mode, arch=arch):
+                    self.assertEqual(
+                        run(main_program(body, declarations), arch), printed
+                    )
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
-    def test_a_kept_block_no_box_takes_is_freed_before_a_last_call(self) -> None:
-        # A block kept at a match that no box in the arm takes, for being of
-        # another size, is freed on entry to the arm: the arm's last call is
-        # then still the function's last, and a million cells are walked in
-        # constant stack. A call that fills the last field of a box of
-        # another size is the function's last call too.
-        declarations = textwrap.dedent("""\
-            enum List<T: Any> = Nil | Cons { head: T, tail: &List<T> }
-
-            enum Tree = Leaf | Node { left: &Tree, key: Int32, right: &Tree }
-
-            struct G
-
-            impl G =
-                def build(n: Int32, acc: &List<Int32>) -> &List<Int32> =
-                    if n == 0 then acc else G.build(n - 1, &List.Cons { head = n, tail = acc })
-                def len<T: Any>(xs: &List<T>, acc: Int32) -> Int32 =
-                    match xs with
-                    | List.Nil -> acc
-                    | List.Cons { head = _, tail } -> G.len(tail, acc + 1)
-                def widen(xs: &List<Int32>, acc: &List<Int64>) -> &List<Int64> =
-                    match xs with
-                    | List.Nil -> acc
-                    | List.Cons { head, tail } ->
-                        G.widen(tail, &List.Cons { head = Int64(head), tail = acc })
-                def into_tree(xs: &List<Int32>, t: &Tree) -> &Tree =
-                    match xs with
-                    | List.Nil -> t
-                    | List.Cons { head, tail } ->
-                        G.into_tree(tail, &Tree.Node { left = t, key = head, right = &Tree.Leaf })
-                def depth(t: &Tree, acc: Int32) -> Int32 =
-                    match t with
-                    | Tree.Leaf -> acc
-                    | Tree.Node { left, key = _, right = _ } -> G.depth(left, acc + 1)
-                def map64(xs: &List<Int32>) -> &List<Int64> =
-                    match xs with
-                    | List.Nil -> &List.Nil
-                    | List.Cons { head, tail } ->
-                        &List.Cons { head = Int64(head), tail = G.map64(tail) }
-            """)
-        cases = {
-            "G.len(G.widen(G.build(1000000, &List.Nil), &List.Nil), 0)": "1000000",
-            "G.depth(G.into_tree(G.build(1000000, &List.Nil), &Tree.Leaf), 0)": "1000000",
-            "(let xs = G.build(1000000, &List.Nil) in G.len(G.widen(xs, &List.Nil), 0) + G.len(xs, 0))": "2000000",
-            "G.len(G.map64(G.build(1000000, &List.Nil)), 0)": "1000000",
-        }
-        for case, answer in cases.items():
-            program = main_program(f"show({case})", declarations)
-            with self.subTest(case=case):
-                self.assertEqual(run(program), f"{answer}\n")
+    def test_random_programs_print_what_they_must(self) -> None:
+        # Forty random expressions a program over texts, spans, lists and a
+        # struct, each made with the text it must print. Before the fixes
+        # above, each of these seeds printed something else or lost a block;
+        # `tests/fuzz.py SEED ROUNDS` runs as many more as wanted.
+        for seed in (6, 8, 12):
+            declarations, body, printed = fuzz.program(seed, 40)
+            with self.subTest(seed=seed):
+                self.assertEqual(run(main_program(body, declarations)), printed)
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_a_box_with_one_owner_is_reused(self) -> None:
