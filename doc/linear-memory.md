@@ -158,10 +158,13 @@ it is.
 - Each type that does gets generated functions to keep and to drop the blocks
   inside it; an enum's are found by its tag, and an array's by a loop written
   as a tail call.
-- A box is freed before what it held is dropped. Freeing only links the block
-  into a list through its first word, and dropping never allocates, so what
-  the box held is still there to drop; and that order leaves the drop in tail
-  position, so a list of 100,000 boxes is freed in constant stack.
+- What a box held is dropped before the box is freed, and nothing is read out
+  of a freed block. The last block the box held is read out first and released
+  after the box is freed, so that release is still the last thing done, and a
+  list of 100,000 boxes is freed in constant stack.
+- `config.SANITIZE` emits a runtime that checks this: a freed block is filled
+  with 0xDE, marked, and never handed out again, and counting or freeing it
+  again traps. The tests run the fuzzer's programs under it.
 
 `lower.py` does this in two steps. `LastUses` goes backward through a body once
 and notes where each variable is mentioned last, and what each branch leaves

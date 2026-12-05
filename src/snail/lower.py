@@ -643,13 +643,7 @@ class Program:
 
     def release_box_function(self, element: t.Type) -> str:
         """The function that gives up one owner of a box of a type. When none
-        is left it frees the box and releases what the box held.
-
-        The box is freed first. Freeing only links the block into a list
-        through its first word, and releasing never allocates, so what the
-        box held is still there to release; and that order leaves the release
-        in tail position, so a long chain of boxes is freed in constant stack.
-        """
+        is left it releases what the box held and frees the box."""
         erased = t.erase(element)
         if isinstance(erased, t.ArrayType):
             return self.release_array_function(erased.element)
@@ -660,10 +654,58 @@ class Program:
             header = self.box_header_bytes(erased)
             size = lir.Const(self.pointer, header + self.context.size(erased))
             freed = lir.Call("@free", (box, size), lir.Empty())
-            held = self.release_at(erased, self.offset_address(box, header))
-            return self.if_last_owner(box, (freed, held))
+            held = self.offset_address(box, header)
+            return self.if_last_owner(box, (self.released_then(erased, held, freed),))
 
         return self.define_once(name, (box,), body)
+
+    def released_then(self, type_: t.Type, at: lir.Expr, freed: lir.Expr) -> lir.Expr:
+        """Release what a value at an address holds, then free the block it
+        is in. Nothing is read out of a freed block, and the last release
+        is still the last thing done, so that a long chain is let go of in
+        constant stack: the last block the value holds is read out first,
+        the block is freed, and that one is released after."""
+        erased = t.erase(type_)
+        if not self.holds_counted_block(erased):
+            return freed
+        found = self.sole_block(erased, at)
+        if found is not None:
+            last = lir.Local("last", self.pointer)
+            released = lir.Call(found[0], (last,), lir.Empty())
+            return lir.Let(last.name, found[1], lir.Seq(freed, released))
+        match erased:
+            case t.EnumType():
+                return self.cases_released_then(erased, at, freed)
+            case t.StructType() | t.RecordType():
+                fields = self.context.fields(erased)
+                return self.fields_released_then(fields, at, 0, freed)
+            case _:
+                return lir.Seq(self.release_at(erased, at), freed)
+
+    def cases_released_then(
+        self, type_: t.EnumType, at: lir.Expr, freed: lir.Expr
+    ) -> lir.Expr:
+        payload = self.context.payload_offset(type_)
+        body = freed
+        for tag, (_, fields) in reversed(tuple(enumerate(self.context.cases(type_)))):
+            if any(self.holds_counted_block(f.type) for f in fields):
+                inside = self.fields_released_then(fields, at, payload, freed)
+                body = lir.If(tag_equals(at, tag), inside, body)
+        return body
+
+    def fields_released_then(
+        self, fields: tuple[t.Field, ...], at: lir.Expr, start: int, freed: lir.Expr
+    ) -> lir.Expr:
+        offsets, _ = self.context.layout_in_sequence(tuple(f.type for f in fields))
+        held = tuple(
+            (f.type, self.offset_address(at, start + offset))
+            for f, offset in zip(fields, offsets, strict=True)
+            if self.holds_counted_block(f.type)
+        )
+        if not held:
+            return freed
+        earlier = tuple(self.release_at(type_, where) for type_, where in held[:-1])
+        return effects_in_turn((*earlier, self.released_then(*held[-1], freed)))
 
     def if_last_owner(self, box: lir.Local, effects: tuple[lir.Expr, ...]) -> lir.Expr:
         last = lir.Call("@last", (box,), I32)
@@ -685,7 +727,7 @@ class Program:
             each = self.retain_or_release_each_function("drop", erased)
             elements = self.offset_address(box, self.boxed_array_header(erased))
             held = lir.Call(each, (elements, length), lir.Empty())
-            return self.if_last_owner(box, (freed, held))
+            return self.if_last_owner(box, (held, freed))
 
         return self.define_once(name, (box,), body)
 
@@ -3043,18 +3085,22 @@ class Lowerer:
         )
 
     def environment_drop_function(self, closure: Closure) -> str:
-        """The function that frees an environment when its last owner goes,
-        and drops each capture. The block is freed first, as a box is."""
+        """The function that drops each capture of an environment when its
+        last owner goes, and frees it: the last capture after the block, as
+        what a box holds is."""
         program = self.program
         name = closure.name + ".env"
         env = lir.Local(ENV, program.pointer)
         offsets, size = self.environment_layout(closure.captures)
         freed = lir.Call("@free", (env, lir.Const(program.pointer, size)), lir.Empty())
-        drops = tuple(
-            program.release_at(c.type, program.offset_address(env, offset))
+        held = tuple(
+            (c.type, program.offset_address(env, offset))
             for c, offset in zip(closure.captures, offsets, strict=True)
+            if program.holds_counted_block(c.type)
         )
-        body = effects_in_turn((freed, *drops))
+        earlier = tuple(program.release_at(type_, at) for type_, at in held[:-1])
+        last = program.released_then(*held[-1], freed) if held else freed
+        body = effects_in_turn((*earlier, last))
         program.functions[name] = lir.Function(name, (env,), lir.Empty(), body)
         return name
 
@@ -3362,7 +3408,7 @@ class Lowerer:
         """A body's value for its caller to own. `entry` releases the
         parameters the body never uses; what the body left owned is released
         after."""
-        taken = self.owned_value(value)
+        taken = self.owned_stable_value(value)
         ir = self.value_then_effects(
             taken, value.type, self.release_pending_since(mark)
         )
