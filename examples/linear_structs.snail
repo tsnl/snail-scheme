@@ -1,0 +1,26 @@
+#! Structs and text. Reading a number out of a struct gives nothing up; a part
+#! that holds text is copied with `*`, or the struct is taken apart.
+
+struct Person { name: Text, age: Int32 }
+
+struct People
+
+impl People =
+    def greet(name: Text) -> Text = fmt("hello, {}", name)
+
+    def older(person: Person) -> Person =
+        let Person { name, age } = person in Person { name = name, age = age + 1 }
+
+    def describe(person: Person) -> Text = fmt("{} is {}", person.name, person.age)
+
+    def main() =
+        let ada = Person { name = fmt("{}", "Ada"), age = 36 } in
+        let greeting = People.greet(*ada.name) in
+        let next = People.older(*ada) in
+        let Person { name, age } = ada in
+        Print.print(fmt("{}\n{}\n{} {}\n", greeting, People.describe(next), name, age))
+
+struct Print
+
+impl Print =
+    extern def print(text: Text) from "snail_runtime__print_utf8"

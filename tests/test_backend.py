@@ -837,7 +837,7 @@ class BackendTests(unittest.TestCase):
             with self.subTest(case=case), self.assertRaises(UserError) as raised:
                 compile_text(program)
             self.assertEqual(raised.exception.id, "given-up")
-            self.assertIn(f"`*{name}`", raised.exception.message)
+            self.assertIn(f"*{name}", raised.exception.message)
         with self.assertRaises(ParseError):
             compile_text(main_program(f"{setup}show(*K.make(3))", declarations))
         # A type parameter stands for a type that holds a block somewhere it
@@ -876,6 +876,13 @@ class BackendTests(unittest.TestCase):
             # A part of a span is set in the array the whole span refers to.
             'V.all(V.texts(4).subspan(1, 2).set(0, "new"), 0, "")': "news2",
             '(let v = V.texts(3) in V.all(*v.subspan(1, 2).set(0, "new"), 0, "").concat(V.all(v, 0, "")))': "news2s0s1s2",
+            # A span kept with `*` holds a span of its own, which a later
+            # `set` of the other does not rewrite: here, in a callee, in a
+            # closure.
+            '(let s = V.texts(2) in let keep = *s in let t = s.set(0, "x") in V.all(keep, 0, "").concat(V.all(t, 0, "")))': "s0s1xs1",
+            '(let s = V.texts(2) in let t = V.marked(2, *s) in V.all(s, 0, "").concat(V.all(t, 0, "")))': "s0s1s0!s1!",
+            '(let s = V.texts(2) in let t = *s.set(0, "x") in let u = s.set(1, "y") in V.all(t, 0, "").concat(V.all(u, 0, "")))': "xs1s0y",
+            '(let s = V.texts(2) in let f = || V.all(s.set(0, "c"), 0, "") in *f().concat(f()))': "cs1cs1",
             # A closure that passes what it captures on as its last call.
             '(let v = V.texts(3) in (|i: USize| V.all(v, i, ""))(1))': "s1s2",
             '(let v = V.texts(3) in let f = |i: USize| V.all(*v, i, "") in *f(0).concat(f(2)))': "s0s1s2s2",
@@ -2641,6 +2648,15 @@ class BackendTests(unittest.TestCase):
             "hello_world": ("HelloWorld", "Hello, world!\n"),
             "traits": ("TraitDemo", "origin-ish (2, 3)\n"),
             "shapes": ("ShapeDemo", "total area 24\n"),
+            "linear_tree": ("Tree", "15 16 24\n"),
+            "linear_list": ("Lists", "2000000 31 41\n"),
+            "linear_histogram": (
+                "Histogram",
+                "0 0 0 0\n251 248 251 250\n501 495 503 501\n",
+            ),
+            "linear_structs": ("People", "hello, Ada\nAda is 37\nAda 36\n"),
+            "linear_closures": ("Closures", "4 16 item-a item-b\n"),
+            "linear_generics": ("Generic", "2 1 hi! hi!\n"),
         }
         assert NODE is not None
         with tempfile.TemporaryDirectory() as directory:

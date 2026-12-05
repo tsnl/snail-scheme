@@ -1,0 +1,23 @@
+#! Closures. A closure is handed what it captures, and a call hands the
+#! closure on: `*f(x)` keeps `f` for another call.
+
+struct Closures
+
+impl Closures =
+    def twice(f: Fn(Int32) -> Int32, x: Int32) -> Int32 = *f(f(x))
+
+    def apply(f: Fn(Text) -> Text, text: Text) -> Text = f(text)
+
+    def main() =
+        let step = 3 in
+        let add = |x: Int32| x + step in
+        let prefix = fmt("{}-", "item") in
+        let label = |name: Text| fmt("{}{}", prefix, name) in
+        let first = *label("a") in
+        let second = Closures.apply(label, "b") in
+        Print.print(fmt("{} {} {} {}\n", *add(1), Closures.twice(add, 10), first, second))
+
+struct Print
+
+impl Print =
+    extern def print(text: Text) from "snail_runtime__print_utf8"

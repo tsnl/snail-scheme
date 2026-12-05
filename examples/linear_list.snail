@@ -1,0 +1,34 @@
+#! A list. `doubled` rebuilds a million cells where they are, in constant
+#! stack; two lists made with `*rest` share one tail.
+
+enum List = Nil | Cons { head: Int32, tail: Arc<List> }
+
+struct Lists
+
+impl Lists =
+    def repeat(n: Int32, value: Int32, rest: Arc<List>) -> Arc<List> =
+        if n == 0 then rest
+        else Lists.repeat(n - 1, value, Arc.new(List.Cons { head = value, tail = rest }))
+
+    def doubled(list: Arc<List>) -> Arc<List> =
+        match list with
+        | List.Nil -> Arc.new(List.Nil)
+        | List.Cons { head, tail } ->
+            Arc.new(List.Cons { head = head * 2, tail = Lists.doubled(tail) })
+
+    def sum(list: Arc<List>, total: Int32) -> Int32 =
+        match list with
+        | List.Nil -> total
+        | List.Cons { head, tail } -> Lists.sum(tail, total + head)
+
+    def main() =
+        let million = Lists.doubled(Lists.repeat(1000000, 1, Arc.new(List.Nil))) in
+        let rest = Lists.repeat(3, 7, Arc.new(List.Nil)) in
+        let a = Arc.new(List.Cons { head = 10, tail = *rest }) in
+        let b = Arc.new(List.Cons { head = 20, tail = rest }) in
+        Print.print(fmt("{} {} {}\n", Lists.sum(million, 0), Lists.sum(a, 0), Lists.sum(b, 0)))
+
+struct Print
+
+impl Print =
+    extern def print(text: Text) from "snail_runtime__print_utf8"

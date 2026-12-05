@@ -85,7 +85,11 @@ def lowered(
 
 def given_up_error(copy: Copy) -> TypeCheckError:
     name = copy.name
-    message = f"`{name}` is given up here and used again later: write `*{name}`"
+    if copy.captured:
+        fix = f"capture a copy, `let kept = *{name} in`"
+        message = f"`{name}` is captured here and used again later: {fix}"
+    else:
+        message = f"`{name}` is given up here and used again later: write `*{name}`"
     return TypeCheckError(copy.loc, "given-up", message)
 
 
@@ -1512,6 +1516,8 @@ class Copy:
 
     loc: Loc
     name: str
+    # A closure takes the variable, where no `*` can be written.
+    captured: bool = False
 
 
 # The builtins that answer a view of what their receiver holds, as reading a
@@ -1749,7 +1755,7 @@ class Body:
         program = self.lowerer.program
         for name in sorted(self.uses.captured_again.get(id(node), ())):
             if program.may_hold_block(self.values[name].type):
-                program.copies[id(node), name] = Copy(node.loc, name)
+                program.copies[id(node), name] = Copy(node.loc, name, True)
 
     def expr_by_kind(self, node: ast.Expr, expected: t.Type | None) -> Typed:
         match node:
@@ -3364,11 +3370,13 @@ class Lowerer:
         One this call owns is theirs as it is. A variable read where it stands
         counts one more owner and stays there: a frame's bytes outlive every
         use of them. Anything else is read out of something that may be freed
-        first, so a memory value is copied into a slot."""
+        first, so a memory value is copied into a slot. So is a span: `set`
+        rewrites the span its owner holds, which no other owner may share."""
         program = self.program
         if self.claim_pending(value):
             return value.ir
-        if not program.in_memory(value.type) or is_stable_place(value.ir):
+        shared = is_stable_place(value.ir) and not is_span(value.type)
+        if not program.in_memory(value.type) or shared:
             return self.owned_value(value)
         layout = self.context.layout(value.type)
         slot = self.slots.take(layout)
@@ -3661,13 +3669,13 @@ class LastUses:
         self, operands: tuple[ast.BaseNode, ...], after: frozenset[Var]
     ) -> dict[Var, int]:
         """Each variable that is itself an operand and is not used after the
-        whole, to the first operand that is it. One written as a copy hands
+        whole, to the last operand that is it. One written as a copy hands
         nothing on."""
-        first: dict[Var, int] = {}
+        last: dict[Var, int] = {}
         for index, operand in enumerate(operands):
             if self.is_variable(operand) and not operand.copy:
-                first.setdefault(self.scope[operand.name], index)
-        return {v: at for v, at in first.items() if v not in after}
+                last[self.scope[operand.name]] = index
+        return {v: at for v, at in last.items() if v not in after}
 
 
 def is_call(node: ast.BaseNode) -> bool:
@@ -3744,6 +3752,10 @@ def is_trivial_store(store: lir.Expr) -> bool:
     if not isinstance(store, lir.Store):
         return False
     return isinstance(store.value, lir.Local | lir.Const)
+
+
+def is_span(type_: t.Type) -> bool:
+    return isinstance(t.erase(type_), t.SpanType)
 
 
 def is_stable_place(ir: lir.Expr) -> bool:

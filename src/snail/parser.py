@@ -400,6 +400,8 @@ class Builder:
                 )
             case "static_method_call_expr":
                 receiver = of.child("receiver", ast.Type)
+                if is_arc(receiver) and of.text("method") == "new":
+                    return self.boxed(of)
                 assert isinstance(
                     receiver, ast.IdType | ast.PrimitiveType | ast.ArrayType
                 )
@@ -565,11 +567,20 @@ class Builder:
             body=of.optional_child("body", ast.Expr),
         )
 
-    def build_named_type(self, of: Fields) -> ast.IdType | ast.ArrayType:
+    def boxed(self, of: Fields) -> ast.UnaryExpr:
+        """`Arc.new(e)`: the value of `e` in a new box."""
+        arguments = of.items("arguments", ast.Expr)
+        if len(arguments) != 1:
+            raise ParseError(of.loc, "argument-count", "Arc.new takes one value")
+        return ast.UnaryExpr(loc=of.loc, operator="&", operand=arguments[0])
+
+    def build_named_type(self, of: Fields) -> ast.IdType | ast.ArrayType | ast.BoxType:
         name = of.text("name") if of.kind == "id_type" else of.own_text()
         arguments = of.items("arguments", ast.Type)
         if name in ("Arr", "Span"):
             return self.array_type(name, arguments, of.loc)
+        if name == "Arc" and len(arguments) == 1:
+            return ast.BoxType(loc=of.loc, element=arguments[0])
         return ast.IdType(
             loc=of.loc,
             name=name,
@@ -687,6 +698,18 @@ class Builder:
     def text(node: tree_sitter.Node) -> str:
         assert node.text is not None
         return node.text.decode("utf-8")
+
+
+#
+# Boxes
+#
+
+
+def is_arc(type_: ast.Type) -> bool:
+    """Whether a type is written `Arc`, with its element or without."""
+    return isinstance(type_, ast.BoxType) or (
+        isinstance(type_, ast.IdType) and type_.name == "Arc" and not type_.arguments
+    )
 
 
 #

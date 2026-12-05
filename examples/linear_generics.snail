@@ -1,0 +1,24 @@
+#! Generic code. A value of a type parameter is used once, whatever type the
+#! parameter stands for where the method is called.
+
+struct Pair<T: Any> { first: T, second: T }
+
+struct Generic
+
+impl Generic =
+    def both<T: Any>(value: T) -> Pair<T> = Pair { first = *value, second = value }
+
+    def swap<T: Any>(pair: Pair<T>) -> Pair<T> =
+        let Pair { first, second } = pair in Pair { first = second, second = first }
+
+    def main() =
+        let numbers = Generic.swap(Pair<Int32> { first = 1, second = 2 }) in
+        let texts = Generic.both(fmt("{}!", "hi")) in
+        Print.print(
+            fmt("{} {} {} {}\n", numbers.first, numbers.second, texts.first, texts.second)
+        )
+
+struct Print
+
+impl Print =
+    extern def print(text: Text) from "snail_runtime__print_utf8"
