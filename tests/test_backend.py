@@ -786,6 +786,58 @@ class BackendTests(unittest.TestCase):
         self.assertNotIn("@release", code)
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    def test_a_span_is_set_where_it_is_unless_it_is_shared(self) -> None:
+        # `set` writes into a span's array when the call owns the span and
+        # nothing else refers to the array, and the answer is the span where
+        # it was: a loop that sets one value each time copies nothing. A span
+        # that is used again afterwards is as it was. Each case ends with no
+        # block left allocated.
+        declarations = textwrap.dedent("""\
+            struct V
+
+            impl V =
+                def texts(n: USize) -> Span<Text> = Span<Text>.make(n, |i| fmt("s{}", i))
+                def all(xs: Span<Text>, i: USize, acc: Text) -> Text =
+                    if i == xs.len() then acc else V.all(xs, i + 1, acc.concat(xs[i]))
+                def bump(n: Int32, v: Span<Int32>) -> Span<Int32> =
+                    if n == 0 then v else V.bump(n - 1, v.set(0, v[0] + 1))
+                def marked(n: USize, v: Span<Text>) -> Span<Text> =
+                    if n == 0 then v else V.marked(n - 1, v.set(n - 1, v[n - 1].concat("!")))
+                def count(n: Int32, seed: UInt32, c: Span<Int32>) -> Span<Int32> =
+                    if n == 0 then c
+                    else
+                        let next = seed * 1664525 + 1013904223 in
+                        let at = USize((next >> 8) % 4) in
+                        V.count(n - 1, next, c.set(at, c[at] + 1))
+            """)
+        cases = {
+            "V.bump(100000, Span<Int32>.make(1, |i| 0))[0]": "100000",
+            "(let v = Span<Int32>.make(3, |i| Int32(i)) in let w = v.set(0, 9) in v[0] + w[0] + w[2])": "11",
+            'V.all(V.texts(3).set(1, "new"), 0, "")': "s0news2",
+            # The new value is worked out before the old one is let go of.
+            'V.all(V.marked(2, V.texts(2)), 0, "")': "s0!s1!",
+            '(let v = V.texts(2) in let w = v.set(0, "new") in fmt("{}{}{}", V.all(v, 0, ""), w[0], w[1]))': "s0s1news1",
+            # A part of a span is set in the array the whole span refers to.
+            'V.all(V.texts(4).subspan(1, 2).set(0, "new"), 0, "")': "news2",
+            '(let v = V.texts(3) in V.all(v.subspan(1, 2).set(0, "new"), 0, "").concat(V.all(v, 0, "")))': "news2s0s1s2",
+            # A span used again holds a span of its own, which a later `set`
+            # of the other does not rewrite: here, in a callee, in a closure.
+            '(let s = V.texts(2) in let keep = s in let t = s.set(0, "x") in V.all(keep, 0, "").concat(V.all(t, 0, "")))': "s0s1xs1",
+            '(let s = V.texts(2) in let t = V.marked(2, s) in V.all(s, 0, "").concat(V.all(t, 0, "")))': "s0s1s0!s1!",
+            '(let s = V.texts(2) in let t = s.set(0, "x") in let u = s.set(1, "y") in V.all(t, 0, "").concat(V.all(u, 0, "")))': "xs1s0y",
+            '(let s = V.texts(2) in let f = || V.all(s.set(0, "c"), 0, "") in f().concat(f()))': "cs1cs1",
+            '(let empty = Span<Int32>.make(4, |i| 0) in let first = V.count(1000, 1, empty) in let snapshot = first in let second = V.count(1000, 7, first) in fmt("{} {} {}", empty[0], snapshot[0], second[0]))': "0 251 501",
+            # A closure that passes what it captures on as its last call.
+            '(let v = V.texts(3) in (|i: USize| V.all(v, i, ""))(1))': "s1s2",
+            '(let v = V.texts(3) in let f = |i: USize| V.all(v, i, "") in f(0).concat(f(2)))': "s0s1s2s2",
+        }
+        for case, answer in cases.items():
+            program = main_program(f"show({case})", declarations)
+            for arch in ARCHES:
+                with self.subTest(case=case, arch=arch):
+                    self.assertEqual(run(program, arch), f"{answer}\n")
+
+    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_a_box_with_one_owner_is_reused(self) -> None:
         # Each case ends with no block left allocated, whether the boxes it
         # takes apart have one owner, and are reused, or several, and are not.

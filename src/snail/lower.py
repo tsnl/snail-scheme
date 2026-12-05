@@ -380,25 +380,21 @@ class Program:
         span: lir.Expr,
         index: lir.Expr,
         value: lir.Expr,
-        mine: bool,
+        home: lir.Expr | None,
         site: str,
     ) -> lir.Expr:
-        """`s.set(index, value)`: s with one element replaced. When the call
-        owns the span and the span is the one owner of its boxed array, the
-        element is replaced where it is; otherwise the elements are copied
-        into a new boxed array first. `mine` says the call owns the span."""
+        """`s.set(index, value)`: s with one element replaced. `home` is where
+        the span is when the call owns it, and the answer is then the same
+        span there: its element is replaced where it is when the span is the
+        one owner of its boxed array, and it is given a copy of the array
+        first otherwise. A span the call does not own is left as it is, and
+        the answer is a new span over a copy."""
         element = type_.element
         held = lir.Local(site, self.pointer)
         at = lir.Local(site + ".index", self.pointer)
         new = lir.Local(site + ".value", self.ir_type(element))
-        unique = lir.Local(site + ".unique", I32)
         target = lir.Local(site + ".box", self.pointer)
         start = lir.Local(site + ".start", self.pointer)
-        box, offset = self.read_word(held, 0), self.read_word(held, 1)
-        count = self.read_word(held, 2)
-        alone = (
-            self.compare("eq", self.read_word(box, 0), 1) if mine else lir.Const(I32, 0)
-        )
         first = self.offset_address(target, self.boxed_array_header(element))
         past = self.arithmetic(
             "mul", self.arithmetic("add", start, at), self.context.stride(element)
@@ -408,21 +404,52 @@ class Program:
             self.release_at(element, where),
             self.store_value(element, where, 0, new),
         )
-        writes, slot = self.new_span(slots, type_, target, start, count)
-        body = let_each(
-            (
-                (unique, alone),
-                (
-                    target,
-                    lir.If(unique, box, self.span_copy(element, held, mine, site)),
-                ),
-                (start, lir.If(unique, offset, lir.Const(self.pointer, 0))),
-            ),
-            effects_then_value((*replaced, *writes), slot),
+        outside = self.compare("ge_u", at, self.read_word(held, 2))
+        operands = ((held, span), (at, index), (new, value))
+        if home is None:
+            copied = self.span_copy(element, held, False, site)
+            zero = lir.Const(self.pointer, 0)
+            writes, slot = self.new_span(
+                slots, type_, target, start, self.read_word(held, 2)
+            )
+            body = let_each(
+                ((target, copied), (start, zero)),
+                effects_then_value((*replaced, *writes), slot),
+            )
+            checked = lir.If(outside, lir.Unreachable(self.pointer), body)
+            return let_each(operands, checked)
+        self.own_place(slots, type_, home)
+        changed = self.span_made_alone(element, held, target, start, site)
+        done = let_each(changed, effects_in_turn(replaced))
+        checked = lir.If(outside, lir.Unreachable(lir.Empty()), done)
+        return lir.Seq(let_each(operands, checked), home)
+
+    def span_made_alone(
+        self,
+        element: t.Type,
+        held: lir.Local,
+        target: lir.Local,
+        start: lir.Local,
+        site: str,
+    ) -> tuple[tuple[lir.Local, lir.Expr], ...]:
+        """Bind a span's boxed array and its offset into it, once the span
+        is the array's one owner: as they are when it already is, and
+        otherwise a copy of the array, which the span is rewritten to hold."""
+        unique = lir.Local(site + ".unique", I32)
+        alone = self.compare("eq", self.read_word(self.read_word(held, 0), 0), 1)
+        copied = lir.Local(site + ".copied", self.pointer)
+        rewritten = effects_then_value(
+            (self.write_word(held, 0, copied), self.write_word(held, 1, 0)), copied
         )
-        outside = self.compare("ge_u", at, count)
-        checked = lir.If(outside, lir.Unreachable(self.pointer), body)
-        return let_each(((held, span), (at, index), (new, value)), checked)
+        copy = lir.Let(
+            copied.name, self.span_copy(element, held, True, site), rewritten
+        )
+        zero = lir.Const(self.pointer, 0)
+        return (
+            (unique, alone),
+            (target, lir.If(unique, self.read_word(held, 0), copy)),
+            (start, lir.If(unique, self.read_word(held, 1), zero)),
+        )
 
     def span_copy(
         self, element: t.Type, held: lir.Local, mine: bool, site: str
@@ -2515,11 +2542,12 @@ class Lowerer:
     ) -> Typed:
         assert isinstance(method.receiver, t.SpanType)
         site = binding_site("set", node.loc)
-        mine = self.claim_pending(receiver)
+        home = receiver.owned.place if receiver.owned else None
+        home = home if self.claim_pending(receiver) else None
         value = self.owned_value(arguments[1])
         mark = self.pending_mark()
         made = self.program.span_set(
-            self.slots, method.receiver, receiver.ir, arguments[0].ir, value, mine, site
+            self.slots, method.receiver, receiver.ir, arguments[0].ir, value, home, site
         )
         return Typed(made, method.result, self.slots.pending[mark])
 
@@ -3175,6 +3203,8 @@ class Lowerer:
         parameters, for the same room in the callee's frame as it has in this
         one: a tail call leaves it where it is."""
         at = argument.ir
+        while isinstance(at, lir.Seq):
+            at = at.then
         if not isinstance(at, lir.Local):
             return False
         return self.slots.given.get(at.name) == (offset, t.erase(argument.type))
@@ -3216,11 +3246,13 @@ class Lowerer:
         One this call owns is theirs as it is. A variable read where it stands
         counts one more owner and stays there: a frame's bytes outlive every
         use of them. Anything else is read out of something that may be freed
-        first, so a memory value is copied into a slot."""
+        first, so a memory value is copied into a slot. So is a span: `set`
+        rewrites the span its owner holds, which no other owner may share."""
         program = self.program
         if self.claim_pending(value):
             return value.ir
-        if not program.in_memory(value.type) or is_stable_place(value.ir):
+        shared = is_stable_place(value.ir) and not is_span(value.type)
+        if not program.in_memory(value.type) or shared:
             return self.owned_value(value)
         layout = self.context.layout(value.type)
         slot = self.slots.take(layout)
@@ -3578,6 +3610,10 @@ def is_trivial_store(store: lir.Expr) -> bool:
     if not isinstance(store, lir.Store):
         return False
     return isinstance(store.value, lir.Local | lir.Const)
+
+
+def is_span(type_: t.Type) -> bool:
+    return isinstance(t.erase(type_), t.SpanType)
 
 
 def is_stable_place(ir: lir.Expr) -> bool:
